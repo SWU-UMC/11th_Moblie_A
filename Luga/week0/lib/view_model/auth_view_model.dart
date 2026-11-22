@@ -1,4 +1,5 @@
 enum AuthStatus { initializing, signedOut, authenticating, signedIn, retryRequired }
+enum MemberLoadStatus { idle, loading, success, error }
 
 class AuthViewModel extends ChangeNotifier {
     AuthViewModel(this._authApi, this._memberApi, this._storage);
@@ -15,6 +16,7 @@ class AuthViewModel extends ChangeNotifier {
     bool storageCleanupInProgress = false;
     bool _disposed = false;
     Future<void>? _tokenWrite;
+    MemberLoadStatus memberStatus = MemberLoadStatus.idle;
 
     bool _isCurrent(int version) => !_disposed && version == _sessionVersion;
     void _notify() { if (!_disposed) notifyListeners(); }
@@ -75,6 +77,33 @@ class AuthViewModel extends ChangeNotifier {
             storageCleanupInProgress = false;
             if (_isCurrent(version)) _notify();
         }
+    }
+
+    Future<void> loadMember({bool force = false}) async {
+        if (status != AuthStatus.signedIn) return;
+        if (memberStatus == MEmberLoadStatus.loading) return;
+        if (member != null && !force) return;
+
+        final version = _sessionVersion;
+        memberStatus = MemberLoadStatus.loading;
+        notifyListeners();
+
+        try {
+            final me = await _memberApi.fetchMe();
+            if (version != _sessionVersion) return; // 로그아웃·계정 전환 뒤 늦게 온 응답 무시
+            member = me;
+            memberStatus = MemberLoadStatus.success;
+        } on DioException catch (error) {
+            if (version != _sessionVersion) return;
+            final code = apiErrorCode(error);
+            if (code == 'AUTH401_2' || code == 'AUTH401_3' || code == 'AUTH401_4') {
+                await _clearCurrentSession(); // 세션 만료: signedOut이 되어 Router가 /login으로 이동
+                return;
+            }
+            memberStatus = MemberLoadStatus.error; // 네트워크 실패: 로그아웃하지 않고 재시도 가능
+            message = '내 정보를 불러오지 못했어요.';
+        }
+        notifyListeners();
     }
 
     @override
