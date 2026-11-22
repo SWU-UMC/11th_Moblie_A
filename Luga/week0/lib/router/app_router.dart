@@ -30,7 +30,7 @@ class AppRouter {
     routes: [
       GoRoute(
         path: '/start',
-        builder: (context, state) => const StartScreen(),
+        builder: (context, state) => const SplashScreen(),
       ),
       GoRoute(
         path: '/signup',
