@@ -19,6 +19,20 @@ import '../data/models/tmdb_movie_dto.dart';
 import '../data/services/sign_up_service.dart';
 import '../view_model/learning_member_session.dart';
 
+String? authRedirect(AuthStatus status, String location) {
+  const publicPaths = {'/login', '/register', '/signup'};
+  final atStart = location == '/start';
+  final atPublic = publicPaths.contains(location);
+
+  return switch (status) {
+    AuthStatus.initializing ||
+    AuthStatus.retryRequired => atStart ? null : '/start',
+    AuthStatus.signedOut ||
+    AuthStatus.authenticating => atPublic ? null : '/login',
+    AuthStatus.signedIn => (atStart || atPublic) ? '/home' : null,
+  };
+}
+
 class AppRouter {
   AppRouter._();
 
