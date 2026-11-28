@@ -21,6 +21,8 @@ import '../view_model/my_ratings_view_model.dart';
 import '../screen/movie_detail_loader.dart';
 import '../data/models/tmdb_movie_dto.dart';
 import '../screen/splash_screen.dart';
+import '../view_model/sign_up_view_model.dart';
+import '../data/services/sign_up_service.dart';
 
 String? authRedirect(AuthStatus status, String location) {
   const publicPaths = {'/login', '/register', '/signup'};
@@ -66,7 +68,10 @@ class AppRouter {
         ),
         GoRoute(
           path: '/signup',
-          builder: (context, state) => const SignUpScreen(),
+          builder: (context, state) => ChangeNotifierProvider<SignUpViewModel>(
+            create: (context) => SignUpViewModel(context.read<SignUpService>()),
+            child: const SignUpScreen(),
+          ),
         ),
         ShellRoute(
           builder: (context, state, child) {

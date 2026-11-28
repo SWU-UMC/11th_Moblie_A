@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import 'package:go_router/go_router.dart';
 import '../view_model/auth_view_model.dart';
 import '../widget/movie_log_button.dart';
+import '../theme/app_colors.dart';
 
 class LoginScreen extends StatefulWidget {
     const LoginScreen({super.key});
@@ -44,38 +45,63 @@ class _LoginScreenState extends State<LoginScreen> {
 
     @override
     Widget build(BuildContext context) {
+        final textTheme = Theme.of(context).textTheme;
+
         final auth = context.watch<AuthViewModel>();
         final loading = auth.status == AuthStatus.authenticating;
         final enabled = !loading && !auth.storageCleanupInProgress;
         return Scaffold(
-            appBar: AppBar(centerTitle: true, title: const Text('로그인'), automaticallyImplyLeading: false),
+            appBar: AppBar(
+                centerTitle: true,
+                automaticallyImplyLeading: false,
+                title: Text(
+                    '로그인',
+                    style: textTheme.titleLarge?.copyWith(
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.primary,
+                    ),
+                ),
+            ),
             body: SingleChildScrollView(
                 padding: const EdgeInsets.all(24),
                 child: Form(
                     key: _formKey,
-                    child: Column(children: [
+                    child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
                         const SizedBox(height: 64),
                         SvgPicture.asset('assets/logos/movielog_logo.svg', width: 84, height: 84),
                         const SizedBox(height: 24),
-                        const Text('MovieLog에 로그인'),
+                        Text(
+                            'MovieLog에 로그인',
+                            textAlign: TextAlign.center,
+                            style: textTheme.headlineSmall?.copyWith(
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.textPrimary,
+                            ),
+                        ),
                         const SizedBox(height: 48),
+                        Text('이메일', style: textTheme.bodyMedium?.copyWith(
+                            fontWeight: FontWeight.w700, color: AppColors.textSecondary)),
+                        const SizedBox(height: 8),
                         TextFormField(
                             controller: _email, enabled: enabled,
                             keyboardType: TextInputType.emailAddress,
-                            decoration: const InputDecoration(labelText: '이메일'),
-                            validator: (value) => (value?.trim().isEmpty ?? true) ? '이메일을 입력해 주새요.' : null,
+                            validator: (value) => (value?.trim().isEmpty ?? true) ? '이메일을 입력해 주세요.' : null,
                         ),
-                        const SizedBox(height: 24),
+                        const SizedBox(height: 20),
+                        Text('비밀번호', style: textTheme.bodyMedium?.copyWith(
+                            fontWeight: FontWeight.w700, color: AppColors.textSecondary)),
+                        const SizedBox(height: 8),
                         TextFormField(
                             controller: _password, enabled: enabled, obscureText: true,
-                            decoration: const InputDecoration(labelText: '비밀번호'),
-                            validator: (value) => (value?.trim().isEmpty ?? true) ? '비밀번호를 입력해 주새요.' : null,
+                            validator: (value) => (value?.trim().isEmpty ?? true) ? '비밀번호를 입력해 주세요.' : null,
                         ),
                         if(auth.message != null) Padding(
                             padding: const EdgeInsets.only(top: 12),
                             child: Text(auth.message!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
                         ),
-                        const SizedBox(height: 48),
+                        const SizedBox(height: 100),
                         MovieLogButton(
                             label: '로그인', width: double.infinity, isLoading: loading,
                             onPressed: enabled ? () {
@@ -83,7 +109,22 @@ class _LoginScreenState extends State<LoginScreen> {
                             } : null,
                         ),
                         const SizedBox(height: 16),
-                        TextButton(onPressed: enabled ? () => context.push('/register') : null, child: const Text('회원가입')),
+                        Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                                Text('계정이 없나요?', style: textTheme.bodyMedium?.copyWith(color: AppColors.textSecondary)),
+                                TextButton(
+                                    onPressed: enabled ? () => context.push('/signup') : null,
+                                    style: TextButton.styleFrom(
+                                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                                        minimumSize: Size.zero,
+                                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                    ),
+                                    child: Text('회원가입', style: textTheme.bodyMedium?.copyWith(
+                                        color: AppColors.primary, fontWeight: FontWeight.w700)),
+                                ),
+                            ],
+                        ),
                     ]),
                 ),
             ),
