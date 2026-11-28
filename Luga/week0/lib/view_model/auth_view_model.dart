@@ -1,5 +1,10 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import '../data/services/auth_api_service.dart';
+import '../data/services/member_api_service.dart';
+import '../data/models/member_info.dart';
+import '../core/storage/token_storage.dart';
+import '../core/network/api_error.dart';
 
 enum AuthStatus { initializing, signedOut, authenticating, signedIn, retryRequired }
 enum MemberLoadStatus { idle, loading, success, error }
@@ -96,7 +101,7 @@ class AuthViewModel extends ChangeNotifier {
 
     Future<void> loadMember({bool force = false}) async {
         if (status != AuthStatus.signedIn) return;
-        if (memberStatus == MEmberLoadStatus.loading) return;
+        if (memberStatus == MemberLoadStatus.loading) return;
         if (member != null && !force) return;
 
         final version = _sessionVersion;

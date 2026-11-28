@@ -1,7 +1,8 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'auth_view_model.dart';
-import 'member_api_service.dart';
+import '../data/services/member_api_service.dart';
+import '../core/network/api_error.dart';
 
 enum EditProfileStatus { idle, saving, success, failure }
 

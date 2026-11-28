@@ -1,5 +1,6 @@
 import 'package:dio/dio.dart';
 import '../models/common_response.dart';
+import '../models/login_models.dart';
 
 class AuthApiService {
     AuthApiService(this._dio);
@@ -9,7 +10,7 @@ class AuthApiService {
         final response = await _dio.post('/v7/auth/login', data: request.toJson());
         final data = response.data;
 
-        if(data is! Map<Stirng, dynamic>) throw StateError('로그인 응답 형식이 올바르지 않습니다.');
+        if(data is! Map<String, dynamic>) throw StateError('로그인 응답 형식이 올바르지 않습니다.');
         final common = CommonResponse<LoginResult.fronJson(value as Map<String, dynamic>);
 
         final result = common.result;

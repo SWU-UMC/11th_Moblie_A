@@ -1,4 +1,6 @@
-// lib/data/services/member_api_service.dart
+import 'package:dio.dio.dart';
+import '../models/member_info.dart';
+
 class MemberApiService {
     MemberApiService(this._authDio);
     final Dio _authDio;

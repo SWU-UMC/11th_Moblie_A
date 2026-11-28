@@ -4,7 +4,12 @@ import 'package:provider/provider.dart';
 import '../data/services/tmdb_movie_service.dart';
 import '../view_model/movie_home_view_model.dart';
 import '../view_model/movie_list_model.dart';
-import '../screen/start_screen.dart';
+import '../screen/login_screen.dart';
+import '../screen/edit_profile.dart';
+import '../view_model/auth_view_model.dart';
+import '../view_model/edit_profile_view_model.dart';
+import '../data/services/member_api_service.dart';
+import '../widget/movie_log_button.dart';
 import '../screen/sign_up_screen.dart';
 import '../screen/home_screen.dart';
 import '../screen/movie_list_screen.dart';
@@ -62,8 +67,8 @@ class AppRouter {
           builder: (context, state) => const LoginScreen(),
         ),
         GoRoute(
-          path: '/register',
-          builder: (context, state) => const RegisterScreen(),
+          path: '/signup',
+          builder: (context, state) => const SignUpScreen(),
         ),
         ShellRoute(
           builder: (context, state, child) {

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:provider/provider.dart';
+import 'package:go_router/go_router.dart';
 import '../view_model/auth_view_model.dart';
 import '../widget/movie_log_button.dart';
 
@@ -8,7 +9,7 @@ class LoginScreen extends StatefulWidget {
     const LoginScreen({super.key});
     
     @override
-    State<LoginScreen> createState() +> _LoginScreenState();
+    State<LoginScreen> createState() => _LoginScreenState();
 }
 
 class _LoginScreenState extends State<LoginScreen> {
@@ -44,7 +45,7 @@ class _LoginScreenState extends State<LoginScreen> {
     @override
     Widget build(BuildContext context) {
         final auth = context.watch<AuthViewModel>();
-        final loading = auth.status == AuthStatus.authentication;
+        final loading = auth.status == AuthStatus.authenticating;
         final enable = !loading && !auth.storageCleanupInProgress;
         return Scaffold(
             appBar: AppBar(centerTitle: true, title: const Text('로그인'), automaticallyImplyLeading: false),

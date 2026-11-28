@@ -11,7 +11,7 @@ class LoginRequest {
 }
 
 class LoginResult {
-    const LonginResult({required this.nickname, required this.accessToken});
+    const LoginResult({required this.nickname, required this.accessToken});
 
     final String nickname;
     final String accessToken;
@@ -19,7 +19,7 @@ class LoginResult {
     factory LoginResult.fromJson(Map<String, dynamic> json) {
         return LoginResult(
             nickname: json['nickname'] as String,
-            accessToken: josn['accessToken'] as String,
+            accessToken: json['accessToken'] as String,
         );
     }
 }

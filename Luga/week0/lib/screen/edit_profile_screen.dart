@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:go_routr/go_router.dart';
+import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import '../view_model/auth_view_model.dart';
 import '../view_model/edit_profile_view_model.dart';
