@@ -1,4 +1,4 @@
-import 'package:dio.dio.dart';
+import 'package:dio/dio.dart';
 import '../models/member_info.dart';
 
 class MemberApiService {

@@ -37,8 +37,7 @@ class MovieDetailViewModel extends ChangeNotifier {
 
         try{
             await _ratingService.createRating(
-                memberId: id,
-                request: CreateRatingRequest(
+                CreateRatingRequest(
                     movieId: movie.id,
                     score: score,
                     comment: comment,

@@ -11,7 +11,7 @@ class AuthApiService {
         final data = response.data;
 
         if(data is! Map<String, dynamic>) throw StateError('로그인 응답 형식이 올바르지 않습니다.');
-        final common = CommonResponse<LoginResult.fronJson(value as Map<String, dynamic>);
+        final common = CommonResponse<LoginResult.fromJson(value as Map<String, dynamic>);
 
         final result = common.result;
         if(result == null) throw StateError('로그인 result가 없습니다.');

@@ -22,7 +22,7 @@ class RatingApiService {
   final Dio _authDio;
 
   Future<List<RatingDto>> fetchMyRatings(int memberId) async {
-    final response = await _dio.get('/v7/members/$memberId/ratings');
+    final response = await _publicDio.get('/v7/members/$memberId/ratings');
     return parseRatingList(response.data);
   }
   Future<RatingDto> createRating(CreateRatingRequest request) async {

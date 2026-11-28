@@ -46,7 +46,7 @@ class _LoginScreenState extends State<LoginScreen> {
     Widget build(BuildContext context) {
         final auth = context.watch<AuthViewModel>();
         final loading = auth.status == AuthStatus.authenticating;
-        final enable = !loading && !auth.storageCleanupInProgress;
+        final enabled = !loading && !auth.storageCleanupInProgress;
         return Scaffold(
             appBar: AppBar(centerTitle: true, title: const Text('로그인'), automaticallyImplyLeading: false),
             body: SingleChildScrollView(

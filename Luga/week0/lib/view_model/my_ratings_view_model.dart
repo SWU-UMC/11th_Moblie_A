@@ -91,8 +91,7 @@ class MyRatingsViewModel extends ChangeNotifier {
     _notify();
     try{
       await _service.updateRating(
-        memberId: memberId, ratingId: ratingId,
-        score: score, comment: comment,
+        ratingId: ratingId, score: score, comment: comment,
       );
     } on DioException catch(error) {
       final errorMessage = writeRatingErrorMessage(error);
@@ -111,7 +110,7 @@ class MyRatingsViewModel extends ChangeNotifier {
     _isWriting = true;
     _notify();
     try{
-      await _service.deleteRating(memberId: memberId, ratingId: ratingId);
+      await _service.deleteRating(ratingId);
     } on DioException catch (error) {
       final errorMessage = writeRatingErrorMessage(error);
       if (shouldRefreshAfterRatingError(error)) await load(silent: true);

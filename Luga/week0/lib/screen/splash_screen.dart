@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
-import 'package:go_router/go_router.dart';
+import '../widget/movie_log_button.dart';
 
 class SplashScreen extends StatelessWidget {
   const SplashScreen({super.key, this.message, this.onRetry});
@@ -47,7 +47,7 @@ class SplashScreen extends StatelessWidget {
               ),
               // 기존 ElevatedButton에서 로딩/재시도 상태로 대체
               if(onRetry == null) const CircularProgressIndicator()
-              else {
+              else 
                 Column(
                   children: [
                     Text(message ?? '로그인 상태를 확인하지 못했어요.'),
@@ -60,7 +60,6 @@ class SplashScreen extends StatelessWidget {
                     ),
                   ],
                 ),
-              },
             ],
           ),
         ),

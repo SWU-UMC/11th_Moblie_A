@@ -5,7 +5,7 @@ import '../data/services/tmdb_movie_service.dart';
 import '../view_model/movie_home_view_model.dart';
 import '../view_model/movie_list_model.dart';
 import '../screen/login_screen.dart';
-import '../screen/edit_profile.dart';
+import '../screen/edit_profile_screen.dart';
 import '../view_model/auth_view_model.dart';
 import '../view_model/edit_profile_view_model.dart';
 import '../data/services/member_api_service.dart';
@@ -18,11 +18,10 @@ import '../screen/main_screen.dart';
 import '../screen/my_ratings_screen.dart';
 import '../data/services/rating_api_service.dart';
 import '../view_model/my_ratings_view_model.dart';
-import '../view_model/sign_up_view_model.dart';
 import '../screen/movie_detail_loader.dart';
 import '../data/models/tmdb_movie_dto.dart';
-import '../data/services/sign_up_service.dart';
 import '../view_model/learning_member_session.dart';
+import '../screen/splash_screen.dart';
 
 String? authRedirect(AuthStatus status, String location) {
   const publicPaths = {'/login', '/register', '/signup'};
@@ -47,7 +46,7 @@ class AppRouter {
     return GoRouter(
       navigatorKey: rootNavigatorKey,
       initialLocation: '/start',
-      refreshListenable: session,
+      refreshListenable: authViewModel,
       redirect: (context, state) {
         return authRedirect(authViewModel.status, state.uri.path);
       },
