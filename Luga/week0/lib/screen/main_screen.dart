@@ -22,6 +22,7 @@ class _MainScreenState extends State<MainScreen> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if(!mounted) return;
       context.read<AuthViewModel>().loadMember();
     });
   }
@@ -29,9 +30,9 @@ class _MainScreenState extends State<MainScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: child,
+      body: widget.child,
       bottomNavigationBar: NavigationBar(
-        selectedIndex: currentIndex,
+        selectedIndex: widget.currentIndex,
         onDestinationSelected: (index) {
           switch (index) {
             case 0:
