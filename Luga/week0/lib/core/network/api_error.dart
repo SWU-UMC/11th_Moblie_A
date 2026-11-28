@@ -8,7 +8,7 @@ String? apiErrorCode(DioException error) {
 }
 
 String? apiErrorMessage(DioException error) {
-    ifnal data = error.response?.data;
+    final data = error.response?.data;
     if (data is! Map<String, dynamic>) return null;
     final message = data['message'];
     return message is String ? message : null;

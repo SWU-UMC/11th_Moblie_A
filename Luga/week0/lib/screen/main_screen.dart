@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import '../view_model/auth_view_model.dart';
 
 class MainScreen extends StatefulWidget {
   const MainScreen({
@@ -10,6 +11,19 @@ class MainScreen extends StatefulWidget {
 
   final int currentIndex;
   final Widget child;
+
+  @override
+  State<MainScreen> createState() => _MainScreenState();
+}
+
+class _MainScreenState extends State<MainScreen> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      context.read<AuthViewModel>().loadMember();
+    });
+  }
 
   @override
   Widget build(BuildContext context) {

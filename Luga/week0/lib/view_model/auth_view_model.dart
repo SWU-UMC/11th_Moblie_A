@@ -1,3 +1,6 @@
+import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
+
 enum AuthStatus { initializing, signedOut, authenticating, signedIn, retryRequired }
 enum MemberLoadStatus { idle, loading, success, error }
 
@@ -20,6 +23,16 @@ class AuthViewModel extends ChangeNotifier {
 
     bool _isCurrent(int version) => !_disposed && version == _sessionVersion;
     void _notify() { if (!_disposed) notifyListeners(); }
+    void updateMember(MemberInfo updated) {
+    if (_disposed || status != AuthStatus.signedIn) return;
+        member = updated;
+        notifyListeners();
+    }
+    void consumeSessionExpired() {
+        sessionExpired = false;
+    }
+
+    Future<void> expireSession() => _clearCurrentSession(expired: true);
 
     Future<void> login(String email, String password) async {
         if (_disposed || storageCleanupInProgress || status == AuthStatus.authenticating) return;
@@ -55,6 +68,8 @@ class AuthViewModel extends ChangeNotifier {
         }
         _notify();
     }
+
+    Future<void> logout() => _clearCurrentSession(expired: false);
 
     Future<void> _clearCurrentSession({bool expired = true}) async {
         if (_disposed || storageCleanupInProgress) return;

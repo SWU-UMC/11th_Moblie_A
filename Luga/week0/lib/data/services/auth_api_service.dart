@@ -1,3 +1,6 @@
+import 'package:dio/dio.dart';
+import '../models/common_response.dart';
+
 class AuthApiService {
     AuthApiService(this._dio);
     final Dio _dio;

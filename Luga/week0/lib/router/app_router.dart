@@ -140,6 +140,27 @@ class AppRouter {
                     );
                   },
                 ),
+                GoRoute(
+                  path: 'profile/edit',
+                  parentNavigatorKey: rootNavigatorKey,
+                  builder: (context, state) {
+                    final auth = context.watch<AuthViewModel>();
+                    if(auth.member == null) {
+                      return Scaffold(
+                        appBar: AppBar(centerTitle: true, title: const Text('프로필 수정')),
+                        body: Center(
+                          child: auth.memberStatus == MemberLoadStatus.error
+                            ? MovieLogButton(label: '다시 시도', onPressed: () => auth.loadMember(force: true))
+                            : const CircularProgressIndicator(),
+                        ),
+                      );
+                    }
+                    return ChangeNotifierProvider<EditProfileViewModel>(
+                      create: (context) => EditProfileViewModel(context.read<MemberApiService>(), auth),
+                      child: const EditProfileScreen(),
+                    );
+                  },
+                ),
               ],
             ),
           ],

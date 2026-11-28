@@ -1,3 +1,6 @@
+import 'package:dio/dio.dart';
+import '../storage/token_storage.dart';
+
 class AuthInterceptor extends Interceptor {
     AuthInterceptor(this._storage);
     final TokenStorage _storage;
