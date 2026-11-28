@@ -55,7 +55,7 @@ class _RatingList extends StatelessWidget {
     @override
     Widget build(BuildContext context) {
         final textTheme = Theme.of(context).textTheme;
-        final notice = viewModel.refreshWarning ?? viewModel.message;
+        final notice = viewModel.message;
 
         return ListView(
             padding: const EdgeInsets.all(24),

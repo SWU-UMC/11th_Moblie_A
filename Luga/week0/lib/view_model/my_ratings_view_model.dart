@@ -4,15 +4,19 @@ import '../data/models/rating_with_movie.dart';
 import '../data/models/tmdb_movie_dto.dart';
 import '../data/services/rating_api_service.dart';
 import '../data/services/tmdb_movie_service.dart';
+import 'auth_view_model.dart';
+import '../core/network/api_error.dart';
 
 enum MyRatingsLoadStatus { idle, loading, success, empty, error }
 
 class MyRatingsViewModel extends ChangeNotifier {
-  MyRatingsViewModel(this._service, this._movieService, this.memberId);
+  MyRatingsViewModel(this._service, this._movieService, this._auth) {
+    _auth.addListener(_onAuthChanged);
+  }
 
   final RatingApiService _service;
   final TmdbMovieService _movieService;
-  final int memberId;
+  final AuthViewModel _auth;
 
   final Map<int, TmdbMovieDto?> _movieCache = {};
   int _requestVersion = 0;
@@ -23,25 +27,40 @@ class MyRatingsViewModel extends ChangeNotifier {
   List<RatingWithMovie> ratings = const [];
   MyRatingsLoadStatus status = MyRatingsLoadStatus.idle;
   String? message;
-  String? refreshWarning;
+
+  bool _isSessionExpired(DioException error) {
+    final code = apiErrorCode(error);
+    return code == 'AUTH401_2' || code == 'AUTH401_3' || code == 'AUTH401_4';
+  }
+
+  void _onAuthChanged() {
+    if(_disposed || _isWriting) return;
+    load();
+  }
 
   Future<void> load({bool silent = false}) async {
     final version = ++_requestVersion;
-    final keepList = silent && ratings.isNotEmpty;
-    if(!keepList) status = MyRatingsLoadStatus.loading;
+    final source = List.of(_auth.sessionRatings);
+
+    if(source.isEmpty) {
+      ratings = const [];
+      status = MyRatingsLoadStatus.empty;
+      message = null;
+      _notify();
+      return;
+    }
+
+    // 이미 목록이 있으면 로딩 화면으로 바꾸지 않고 갱신합니다.
+    if (ratings.isEmpty) status = MyRatingsLoadStatus.loading;
     message = null;
-    refreshWarning = null;
     _notify();
 
     try {
-      final rawRatings = await _service.fetchMyRatings(memberId);
-      if (_disposed || version != _requestVersion) return;
-
       final entries = <RatingWithMovie>[];
       var missingMovies = 0;
-
+      
       // 같은 movieId는 캐시를 쓰고, 영화 조회 실패가 평점 목록을 지우지 않습니다.
-      for (final rating in rawRatings) {
+      for (final rating in source) {
         if (_disposed || version != _requestVersion) return;
         if (!_movieCache.containsKey(rating.movieId)) {
           try {
@@ -58,28 +77,18 @@ class MyRatingsViewModel extends ChangeNotifier {
 
       if (_disposed || version != _requestVersion) return;
       ratings = entries;
-      status = entries.isEmpty
-          ? MyRatingsLoadStatus.empty
-          : MyRatingsLoadStatus.success;
+      status = MyRatingsLoadStatus.success;
       if (missingMovies > 0) {
         message = '일부 영화 정보를 가져오지 못해 제목·포스터를 대신 표시합니다.';
       }
-    } on DioException catch (error) {
-        if(_disposed || version != _requestVersion) return;
-        if(keepList) {
-          refreshWarning = '저장은 완료했지만 목록을 불러오지 못했습니다. 새로고침해 주세요.';
-        } else {
-          status = MyRatingsLoadStatus.error;
-          message = writeMyRatingsErrorMessage(error);
-        }
-      }
-
-    if (!_disposed && version == _requestVersion) {
-      _notify();
+    } catch (_) {
+      if (_disposed || version != _requestVersion) return;
+      status = MyRatingsLoadStatus.error;
+      message = '평점을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.';
     }
-  }
 
-  Future<void> _refreshAfterWrite() => load(silent: true);
+    if (!_disposed && version == _requestVersion) _notify();
+  }
 
   Future<void> updateRating({
     required int ratingId,
@@ -87,40 +96,77 @@ class MyRatingsViewModel extends ChangeNotifier {
     String? comment,
   }) async {
     if(_isWriting) throw StateError('이미 처리 중입니다.');
+    final sessionVersion = _auth.sessionVersion;
     _isWriting = true;
     _notify();
+
     try{
-      await _service.updateRating(
+      final updated = await _service.updateRating(
         ratingId: ratingId, score: score, comment: comment,
       );
+      if(_disposed) return;
+      if(sessionVersion != _auth.sessionVersion) {
+        _isWriting = false;
+        return;
+      }
+      _isWriting = false;
+      _auth.replaceSessionRating(updated);
     } on DioException catch(error) {
+      if(_disposed) return;
+      if (sessionVersion != _auth.sessionVersion) {
+        _isWriting = false;
+        return;
+      }
+
+      if(_isSessionExpired(error)) {
+        _isWriting = false;
+        await _auth.expireSession();
+        throw StateError('로그인이 만료되었습니다.');
+      }
+
+      // 403, 404, 409 등: 안내만 하고 로그인 상태는 유지합니다.
       final errorMessage = writeRatingErrorMessage(error);
-      if(shouldRefreshAfterRatingError(error)) await load(silent: true);
       message = errorMessage;
       _isWriting = false;
       _notify();
       throw StateError(errorMessage);
     }
-    _isWriting = false;
-    await _refreshAfterWrite();
   }
 
   Future<void> deleteRating(int ratingId) async {
     if (_isWriting) return;
+    final sessionVersion = _auth.sessionVersion;
     _isWriting = true;
     _notify();
+
     try{
       await _service.deleteRating(ratingId);
+      if(_disposed) return;
+      if (sessionVersion != _auth.sessionVersion) {
+        _isWriting = false;
+        return;
+      }
+      _isWriting = false;
+      _auth.removeSessionRating(ratingId);
     } on DioException catch (error) {
+      if(_disposed) return;
+      if (sessionVersion != _auth.sessionVersion) {
+        _isWriting = false;
+        return;
+      }
+
+      if(_isSessionExpired(error)){
+        _isWriting = false;
+        await _auth.expireSession();
+        return;
+      }
+
       final errorMessage = writeRatingErrorMessage(error);
-      if (shouldRefreshAfterRatingError(error)) await load(silent: true);
       message = errorMessage;
       _isWriting = false;
       _notify();
       rethrow;
     }
-    _isWriting = false;
-    await _refreshAfterWrite();
   }
 
   void _notify() {
@@ -129,6 +175,7 @@ class MyRatingsViewModel extends ChangeNotifier {
 
   @override
   void dispose() {
+    _auth.removeListener(_onAuthChanged);
     _disposed = true;
     _requestVersion++;
     super.dispose();

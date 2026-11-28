@@ -37,16 +37,6 @@ class _MovieDetailScreenState extends State<MovieDetailScreen> {
     Future<void> _openRatingDialog() async {
         final vm = context.read<MovieDetailViewModel>();
 
-        if (!vm.canSubmit) {
-            ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                    content: Text('먼저 학습용 회원가입을 완료해 주세요.'),
-                    behavior: SnackBarBehavior.floating,
-                ),
-            );
-            return;
-        }
-
         vm.clearSubmitState();
         final saved = await showDialog<bool>(
             context: context,

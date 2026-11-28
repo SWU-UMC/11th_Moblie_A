@@ -6,6 +6,7 @@ import '../data/models/member_info.dart';
 import '../core/storage/token_storage.dart';
 import '../core/network/api_error.dart';
 import '../data/models/login_models.dart';
+import '../data/models/rating_dto.dart';
 
 enum AuthStatus { initializing, signedOut, authenticating, signedIn, retryRequired }
 enum MemberLoadStatus { idle, loading, success, error }
@@ -15,6 +16,7 @@ class AuthViewModel extends ChangeNotifier {
     final AuthApiService _authApi;
     final MemberApiService _memberApi;
     final TokenStorage _storage;
+    final List<RatingDto> sessionRatings = [];
 
     AuthStatus status = AuthStatus.initializing;
     MemberInfo? member;
@@ -29,10 +31,31 @@ class AuthViewModel extends ChangeNotifier {
 
     bool _isCurrent(int version) => !_disposed && version == _sessionVersion;
     void _notify() { if (!_disposed) notifyListeners(); }
+
+    void addSessionRating(RatingDto rating) {
+        if (_disposed || status != AuthStatus.signedIn) return;
+        sessionRatings.insert(0, rating);
+        _notify();
+    }
+
+    void replaceSessionRating(RatingDto rating) {
+        if (_disposed) return;
+        final index = sessionRatings.indexWhere((r) => r.ratingId == rating.ratingId);
+        if (index == -1) return;
+        sessionRatings[index] = rating;
+        _notify();
+    }
+
+    void removeSessionRating(int ratingId) {
+        if (_disposed) return;
+        sessionRatings.removeWhere((r) => r.ratingId == ratingId);
+        _notify();
+    }
+
     void updateMember(MemberInfo updated) {
     if (_disposed || status != AuthStatus.signedIn) return;
         member = updated;
-        notifyListeners();
+        _notify();
     }
     void consumeSessionExpired() {
         sessionExpired = false;
@@ -44,6 +67,7 @@ class AuthViewModel extends ChangeNotifier {
         if (_disposed || storageCleanupInProgress || status == AuthStatus.authenticating) return;
         status = AuthStatus.authenticating;
         member = null;
+        sessionRatings.clear();
         memberStatus = MemberLoadStatus.idle;
         sessionExpired = false;
         message = null;
@@ -82,6 +106,7 @@ class AuthViewModel extends ChangeNotifier {
         final version = ++_sessionVersion;
         storageCleanupInProgress = true;
         member = null;
+        sessionRatings.clear();
         memberStatus = MemberLoadStatus.idle;
         sessionExpired = expired;
         status = AuthStatus.signedOut;
@@ -107,7 +132,7 @@ class AuthViewModel extends ChangeNotifier {
 
         final version = _sessionVersion;
         memberStatus = MemberLoadStatus.loading;
-        notifyListeners();
+        _notify();
 
         try {
             final me = await _memberApi.fetchMe();
@@ -118,21 +143,22 @@ class AuthViewModel extends ChangeNotifier {
             if (version != _sessionVersion) return;
             final code = apiErrorCode(error);
             if (code == 'AUTH401_2' || code == 'AUTH401_3' || code == 'AUTH401_4') {
-                await _clearCurrentSession(); // 세션 만료: signedOut이 되어 Router가 /login으로 이동
+                await _clearCurrentSession(expired: true); // 세션 만료: signedOut이 되어 Router가 /login으로 이동
                 return;
             }
             memberStatus = MemberLoadStatus.error; // 네트워크 실패: 로그아웃하지 않고 재시도 가능
             message = '내 정보를 불러오지 못했어요.';
         }
-        notifyListeners();
+        _notify();
     }
 
-        Future<void> restoreSession() async {
+    Future<void> restoreSession() async {
         if(storageCleanupInProgress || _disposed) return;
         final version = ++_sessionVersion;
         status = AuthStatus.initializing;
         message = null;
         member = null;
+        sessionRatings.clear();
         memberStatus = MemberLoadStatus.idle;
         _notify();
         try {

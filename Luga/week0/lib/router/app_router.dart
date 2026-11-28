@@ -20,7 +20,6 @@ import '../data/services/rating_api_service.dart';
 import '../view_model/my_ratings_view_model.dart';
 import '../screen/movie_detail_loader.dart';
 import '../data/models/tmdb_movie_dto.dart';
-import '../view_model/learning_member_session.dart';
 import '../screen/splash_screen.dart';
 
 String? authRedirect(AuthStatus status, String location) {
@@ -126,23 +125,14 @@ class AppRouter {
                 GoRoute(
                   path: 'ratings',
                   parentNavigatorKey: rootNavigatorKey,
-                  builder: (context, state) {
-                    final id = context.read<LearningMemberSession>().memberId;
-                    if(id == null) {
-                      return Scaffold(
-                        appBar: AppBar(centerTitle: true, title: const Text('내가 등록한 평점')),
-                        body: const Center(child: Text('학습용 회원가입이 필요합니다.')),
-                      );
-                    }
-                    return ChangeNotifierProvider<MyRatingsViewModel>(
-                      create: (context) => MyRatingsViewModel(
-                        context.read<RatingApiService>(),
-                        context.read<TmdbMovieService>(),
-                        id,
-                      )..load(),
-                      child: const MyRatingsScreen(),
-                    );
-                  },
+                  builder: (context, state) => ChangeNotifierProvider<MyRatingsViewModel>(
+                    create: (context) => MyRatingsViewModel(
+                      context.read<RatingApiService>(),
+                      context.read<TmdbMovieService>(),
+                      context.read<AuthViewModel>(),
+                    )..load(),
+                    child: const MyRatingsScreen(),
+                  ),
                 ),
                 GoRoute(
                   path: 'profile/edit',
