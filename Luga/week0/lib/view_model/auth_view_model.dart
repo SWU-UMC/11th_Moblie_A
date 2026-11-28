@@ -5,7 +5,7 @@ import '../data/services/member_api_service.dart';
 import '../data/models/member_info.dart';
 import '../core/storage/token_storage.dart';
 import '../core/network/api_error.dart';
-import '../screen/login_screen.dart';
+import '../data/models/login_models.dart';
 
 enum AuthStatus { initializing, signedOut, authenticating, signedIn, retryRequired }
 enum MemberLoadStatus { idle, loading, success, error }
