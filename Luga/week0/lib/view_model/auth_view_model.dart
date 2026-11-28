@@ -138,7 +138,7 @@ class AuthViewModel extends ChangeNotifier {
         try {
             final token = await _storage.readAccessToken();
             if (!_isCurrent(version)) return;
-            if (token = null || token.isEmpty) {
+            if (token == null || token.isEmpty) {
                 status = AuthStatus.signedOut;
             } else {
                 final verifiedMember = await _memberApi.fetchMe();
