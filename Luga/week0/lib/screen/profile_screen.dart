@@ -75,6 +75,34 @@ class ProfileScreen extends StatelessWidget {
                                         ),
                                     ),
                                 ),
+                                Material(
+                                    color: Colors.white,
+                                    shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(12),
+                                        side: const BorderSide(color: AppColors.primaryContainer, width: 1.2),
+                                    ),
+                                    child: InkWell(
+                                        borderRadius: BorderRadius.circular(12),
+                                        onTap: () => context.push('/my/favorites'),
+                                        child: Padding(
+                                            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 22),
+                                            child: Row(
+                                                children: [
+                                                    Expanded(
+                                                        child: Text(
+                                                            '내 즐겨찾기',
+                                                            style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                                                                fontWeight: FontWeight.w700,
+                                                                color: AppColors.textPrimary,
+                                                            ),
+                                                        ),
+                                                    ),
+                                                    const Icon(Icons.chevron_right, color: AppColors.primary),
+                                                ],
+                                            ),
+                                        ),
+                                    ),
+                                ),
                                 const SizedBox(height: 32),
                                 const Align(
                                     alignment: Alignment.centerLeft,

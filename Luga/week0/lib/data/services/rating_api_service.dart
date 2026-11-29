@@ -2,7 +2,7 @@ import 'package:dio/dio.dart';
 import '../models/rating_dto.dart';
 import '../../core/network/api_error.dart';
 
-// v7 성공 응답은 {status, ..., result} 형태라고 보고 result만 꺼냅니다.
+// v8 성공 응답은 {status, ..., result} 형태라고 보고 result만 꺼냅니다.
 Object? _unwrapResult(Object? data) {
   if (data is! Map<String, dynamic>) throw StateError('응답 형식이 올바르지 않습니다.');
   if (data['isSuccess'] == false) {
@@ -32,12 +32,12 @@ class RatingApiService {
   final Dio _authDio;
 
   Future<List<RatingDto>> fetchMyRatings(int memberId) async {
-    final response = await _publicDio.get('/v7/members/$memberId/ratings');
+    final response = await _publicDio.get('/v8/members/$memberId/ratings');
     return parseRatingList(response.data);
   }
 
   Future<RatingDto> createRating(CreateRatingRequest request) async {
-    final response = await _authDio.post('/v7/ratings', data: request.toJson());
+    final response = await _authDio.post('/v8/ratings', data: request.toJson());
     return parseRatingResult(response.data);
   }
 
@@ -47,7 +47,7 @@ class RatingApiService {
     String? comment,
   }) async {
     final response = await _authDio.patch(
-      '/v7/ratings/$ratingId',
+      '/v8/ratings/$ratingId',
       data: {'score': score, 'comment': comment},
     );
     return parseRatingResult(response.data);

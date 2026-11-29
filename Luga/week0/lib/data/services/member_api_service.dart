@@ -6,7 +6,7 @@ class MemberApiService {
     final Dio _authDio;
 
     Future<MemberInfo> fetchMe() async {
-        final response = await _authDio.get('/v7/members/me');
+        final response = await _authDio.get('/v8/members/me');
         return parseMemberInfo(response.data);
     }
 
