@@ -54,7 +54,7 @@ class RatingApiService {
   }
 
   Future<void> deleteRating(int ratingId) async {
-    final response = await _authDio.delete('/v7/ratings/$ratingId');
+    final response = await _authDio.delete('/v8/ratings/$ratingId');
     final code = response.statusCode;
     if (code != 200 && code != 204) throw StateError('예상하지 못한 삭제 응답');
   }
