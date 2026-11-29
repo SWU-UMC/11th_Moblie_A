@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
+import '../theme/app_colors.dart';
 import '../view_model/auth_view_model.dart';
 import '../view_model/edit_profile_view_model.dart';
 import '../widget/movie_log_button.dart';
@@ -55,34 +56,80 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                     canPop: !saving,
                     child: Scaffold(
                     appBar: AppBar(centerTitle: true, title: const Text('프로필 수정')),
-                    body: Padding(
-                        padding: const EdgeInsets.all(24),
-                        child: Column(
-                            children: [
-                                TextFormField(
-                                    initialValue: email,
-                                    enabled: false, // email은 읽기 전용입니다.
-                                    decoration: const InputDecoration(labelText: '이메일'),
-                                ),
-                                const SizedBox(height: 16),
-                                TextField(
-                                    controller: _controller,
-                                    enabled: !saving,
-                                    maxLength: 12,
-                                    decoration: InputDecoration(
-                                        labelText: '닉네임',
-                                        errorText: viewModel.nicknameError,
+                    body: SafeArea(
+                        child: LayoutBuilder(
+                            builder: (context, constraints) => SingleChildScrollView(
+                                padding: const EdgeInsets.all(24),
+                                child: ConstrainedBox(
+                                    constraints: BoxConstraints(minHeight: constraints.maxHeight - 48),
+                                    child: IntrinsicHeight(
+                                        child: Column(
+                                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                                            children: [
+                                                Text('이메일 (변경할 수 없습니다)', style: Theme.of(context).textTheme.bodyMedium),
+                                                const SizedBox(height: 8),
+                                                TextFormField(
+                                                    initialValue: email,
+                                                    readOnly: true,
+                                                    enableInteractiveSelection: false,
+                                                    decoration: InputDecoration(
+                                                        filled: true,
+                                                        fillColor: AppColors.primaryLight,
+                                                        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
+                                                        border: OutlineInputBorder(
+                                                            borderRadius: BorderRadius.circular(12),
+                                                            borderSide: const BorderSide(color: AppColors.primaryContainer),
+                                                        ),
+                                                        enabledBorder: OutlineInputBorder(
+                                                            borderRadius: BorderRadius.circular(12),
+                                                            borderSide: const BorderSide(color: AppColors.primaryContainer),
+                                                        ),
+                                                        focusedBorder: OutlineInputBorder(
+                                                            borderRadius: BorderRadius.circular(12),
+                                                            borderSide: const BorderSide(color: AppColors.primaryContainer),
+                                                        ),
+                                                    ),
+                                                ),
+                                                const SizedBox(height: 20),
+                                                Text('닉네임', style: Theme.of(context).textTheme.bodyMedium),
+                                                const SizedBox(height: 8),
+                                                TextField(
+                                                    controller: _controller,
+                                                    enabled: !saving,
+                                                    maxLength: 12,
+                                                    textInputAction: TextInputAction.done,
+                                                    onChanged: (_) => viewModel.clearNicknameError(),
+                                                    onSubmitted: (_) => _submit(),
+                                                    decoration: InputDecoration(
+                                                        errorText: viewModel.nicknameError,
+                                                        filled: true,
+                                                        fillColor: Colors.white,
+                                                        contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 18),
+                                                        border: OutlineInputBorder(
+                                                            borderRadius: BorderRadius.circular(12),
+                                                            borderSide: const BorderSide(color: AppColors.primaryContainer),
+                                                        ),
+                                                        enabledBorder: OutlineInputBorder(
+                                                            borderRadius: BorderRadius.circular(12),
+                                                            borderSide: const BorderSide(color: AppColors.primaryContainer),
+                                                        ),
+                                                        focusedBorder: OutlineInputBorder(
+                                                            borderRadius: BorderRadius.circular(12),
+                                                            borderSide: const BorderSide(color: AppColors.primary, width: 1.5),
+                                                        ),
+                                                    ),
+                                                ),
+                                                const Spacer(),
+                                                MovieLogButton(
+                                                    label: '저장',
+                                                    isLoading: saving,
+                                                    onPressed: saving ? null : _submit,
+                                                ),
+                                            ],
+                                        ),
                                     ),
                                 ),
-                                const Spacer(),
-                                SizedBox(
-                                    width: double.infinity,
-                                    child: MovieLogButton(
-                                        label: '저장', isLoading: saving,
-                                        onPressed: saving ? null : _submit,
-                                    ),
-                                ),
-                            ],
+                            ),
                         ),
                     ),
                     ),

@@ -83,6 +83,12 @@ class EditProfileViewModel extends ChangeNotifier {
         return false;
     }
 
+    void clearNicknameError() {
+        if (nicknameError == null) return;
+        nicknameError = null;
+        _notify();
+        }
+
     // 화면이 사라진 뒤 도착한 응답이 notifyListeners()를 호출하지 않게 막습니다.
     void _notify() {
         if (!_disposed) notifyListeners();

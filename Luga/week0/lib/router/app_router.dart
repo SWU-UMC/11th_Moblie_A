@@ -140,7 +140,7 @@ class AppRouter {
                   ),
                 ),
                 GoRoute(
-                  path: 'profile/edit',
+                  path: 'edit',
                   parentNavigatorKey: rootNavigatorKey,
                   builder: (context, state) {
                     final auth = context.watch<AuthViewModel>();
