@@ -11,7 +11,6 @@ import '../widget/common_app_bar.dart';
 import '../theme/app_colors.dart';
 import '../view_model/sign_up_view_model.dart' hide CheckStatus;
 import '../view_model/submit_status.dart';
-import '../view_model/learning_member_session.dart';
 import '../data/models/create_member_request.dart';
 import '../data/services/sign_up_service.dart';
 

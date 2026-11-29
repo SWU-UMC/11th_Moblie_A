@@ -90,22 +90,24 @@ class MyRatingsViewModel extends ChangeNotifier {
     required int score,
     String? comment,
   }) async {
-    if(_isWriting) throw StateError('이미 처리 중입니다.');
+    if (_isWriting) throw StateError('이미 처리 중입니다.');
     final sessionVersion = _auth.sessionVersion;
     _isWriting = true;
     _notify();
 
-    try{
+    try {
       final updated = await _service.updateRating(
-        ratingId: ratingId, score: score, comment: comment,
+        ratingId: ratingId,
+        score: score,
+        comment: comment,
       );
-      if(_disposed || sessionVersion != _auth.sessionVersion) return;
+      if (_disposed || sessionVersion != _auth.sessionVersion) return;
       _isWriting = false;
       _auth.replaceSessionRating(updated);
-    } on DioException catch(updated) {
-      if(_disposed || sessionVersion != _auth.sessionVersion) return;
+    } on DioException catch (error) {
+      if (_disposed || sessionVersion != _auth.sessionVersion) return;
 
-      if(_isSessionExpired(error)) {
+      if (isSessionExpiredError(error)) {
         _isWriting = false;
         await _auth.expireSession();
         throw StateError('로그인이 만료되었습니다.');
@@ -116,7 +118,7 @@ class MyRatingsViewModel extends ChangeNotifier {
       await _refreshIfMissing(error, ratingId);
       message = errorMessage;
       throw StateError(errorMessage);
-    } finaly {
+    } finally {
       if (!_disposed && _isWriting) {
         _isWriting = false;
         _notify();
@@ -130,7 +132,7 @@ class MyRatingsViewModel extends ChangeNotifier {
     _isWriting = true;
     _notify();
 
-    try{
+    try {
       await _service.deleteRating(ratingId);
       if (_disposed || sessionVersion != _auth.sessionVersion) return;
       _isWriting = false;
@@ -138,7 +140,7 @@ class MyRatingsViewModel extends ChangeNotifier {
     } on DioException catch (error) {
       if (_disposed || sessionVersion != _auth.sessionVersion) return;
 
-      if(_isSessionExpired(error)){
+      if (isSessionExpiredError(error)) {
         _isWriting = false;
         await _auth.expireSession();
         return;
@@ -148,7 +150,7 @@ class MyRatingsViewModel extends ChangeNotifier {
       await _refreshIfMissing(error, ratingId);
       message = errorMessage;
       rethrow;
-    } finaly {
+    } finally {
       if (!_disposed && _isWriting) {
         _isWriting = false;
         _notify();
