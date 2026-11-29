@@ -28,11 +28,6 @@ class MyRatingsViewModel extends ChangeNotifier {
   MyRatingsLoadStatus status = MyRatingsLoadStatus.idle;
   String? message;
 
-  bool _isSessionExpired(DioException error) {
-    final code = apiErrorCode(error);
-    return code == 'AUTH401_2' || code == 'AUTH401_3' || code == 'AUTH401_4';
-  }
-
   void _onAuthChanged() {
     if(_disposed || _isWriting) return;
     load();
@@ -104,19 +99,11 @@ class MyRatingsViewModel extends ChangeNotifier {
       final updated = await _service.updateRating(
         ratingId: ratingId, score: score, comment: comment,
       );
-      if(_disposed) return;
-      if(sessionVersion != _auth.sessionVersion) {
-        _isWriting = false;
-        return;
-      }
+      if(_disposed || sessionVersion != _auth.sessionVersion) return;
       _isWriting = false;
       _auth.replaceSessionRating(updated);
-    } on DioException catch(error) {
-      if(_disposed) return;
-      if (sessionVersion != _auth.sessionVersion) {
-        _isWriting = false;
-        return;
-      }
+    } on DioException catch(updated) {
+      if(_disposed || sessionVersion != _auth.sessionVersion) return;
 
       if(_isSessionExpired(error)) {
         _isWriting = false;
@@ -124,12 +111,16 @@ class MyRatingsViewModel extends ChangeNotifier {
         throw StateError('로그인이 만료되었습니다.');
       }
 
-      // 403, 404, 409 등: 안내만 하고 로그인 상태는 유지합니다.
+      // RATING403_1 등: 안내만 하고 로그인 상태는 유지합니다.
       final errorMessage = writeRatingErrorMessage(error);
+      await _refreshIfMissing(error, ratingId);
       message = errorMessage;
-      _isWriting = false;
-      _notify();
       throw StateError(errorMessage);
+    } finaly {
+      if (!_disposed && _isWriting) {
+        _isWriting = false;
+        _notify();
+      }
     }
   }
 
@@ -141,19 +132,11 @@ class MyRatingsViewModel extends ChangeNotifier {
 
     try{
       await _service.deleteRating(ratingId);
-      if(_disposed) return;
-      if (sessionVersion != _auth.sessionVersion) {
-        _isWriting = false;
-        return;
-      }
+      if (_disposed || sessionVersion != _auth.sessionVersion) return;
       _isWriting = false;
       _auth.removeSessionRating(ratingId);
     } on DioException catch (error) {
-      if(_disposed) return;
-      if (sessionVersion != _auth.sessionVersion) {
-        _isWriting = false;
-        return;
-      }
+      if (_disposed || sessionVersion != _auth.sessionVersion) return;
 
       if(_isSessionExpired(error)){
         _isWriting = false;
@@ -162,10 +145,24 @@ class MyRatingsViewModel extends ChangeNotifier {
       }
 
       final errorMessage = writeRatingErrorMessage(error);
+      await _refreshIfMissing(error, ratingId);
       message = errorMessage;
-      _isWriting = false;
-      _notify();
       rethrow;
+    } finaly {
+      if (!_disposed && _isWriting) {
+        _isWriting = false;
+        _notify();
+      }
+    }
+  }
+
+  // 서버에 없는 평점/회원이면 세션 목록을 갱신합니다.
+  Future<void> _refreshIfMissing(DioException error, int ratingId) async {
+    _isWriting = false;                 // 리스너의 load()가 막히지 않게 함
+    if (apiErrorCode(error) == 'RATING404_1') {
+      _auth.removeSessionRating(ratingId);  // 리스너가 load()를 호출
+    } else if (shouldRefreshAfterRatingError(error)) {
+      await load();
     }
   }
 
