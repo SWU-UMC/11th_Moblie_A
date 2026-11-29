@@ -6,9 +6,10 @@ import '../view_model/paged_movies_view_model.dart';
 import 'movie_log_button.dart';
 
 class MoviePageFooter extends StatelessWidget {
-    const MoviePageFooter({super.key, required this.vm});
+    const MoviePageFooter({super.key, required this.vm, this.moreLabel = '더 보기'});
 
     final PagedMoviesViewModel vm;
+    final String moreLabel;
 
     @override
     Widget build(BuildContext context) {
@@ -43,7 +44,7 @@ class MoviePageFooter extends StatelessWidget {
                     ],
                     MovieLogButton(
                         width: double.infinity,
-                        label: hasError ? '다음 페이지 다시 시도' : '더 보기',
+                        label: hasError ? '다음 페이지 다시 시도' : moreLabel,
                         isLoading: vm.isLoadingMore,
                         onPressed: vm.phase == LoadPhase.ready && !vm.isLoadingMore
                             ? () => vm.loadNextPage()

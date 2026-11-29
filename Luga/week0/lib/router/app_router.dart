@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../data/services/tmdb_movie_service.dart';
 import '../view_model/movie_home_view_model.dart';
-import '../view_model/movie_list_model.dart';
 import '../screen/login_screen.dart';
 import '../screen/edit_profile_screen.dart';
 import '../view_model/auth_view_model.dart';
