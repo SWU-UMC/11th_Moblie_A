@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
+import 'package:provider/provider.dart';
 import '../theme/app_colors.dart';
+import '../view_model/auth_view_model.dart';
 
 class ProfileHeader extends StatelessWidget {
   const ProfileHeader({super.key});
@@ -7,9 +10,13 @@ class ProfileHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
+    // member가 바뀔 때(닉네임 수정 후)만 이 위젯이 다시 그려짐
+    final member = context.select<AuthViewModel, ({String nickname, String email})>(
+      (a) => (nickname: a.member?.nickname ?? '', email: a.member?.email ?? ''),
+    );
 
     return Column(
-        crossAxisAlignment: CrossAxisAlignment.center,
+      crossAxisAlignment: CrossAxisAlignment.center,
       children: [
         Container(
             width: 96, height: 96,
@@ -27,17 +34,17 @@ class ProfileHeader extends StatelessWidget {
             ),
         ),
         const SizedBox(height: 16),
-
-        Text('무비러버', style: textTheme.titleLarge),
+        Text(member.nickname, style: textTheme.titleLarge),
         const SizedBox(height: 8),
-
-        Text('매주 주말엔 영화관으로 출근하는 프로 관람객.\n좋은 영화를 보고 기록하는 것을 좋아합니다.',
-        textAlign: TextAlign.center, style: textTheme.bodyMedium,
+        Text(
+          member.email,
+          textAlign: TextAlign.center,
+          style: textTheme.bodyMedium,
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 50),
 
         ElevatedButton(
-            onPressed: () {}, // 1주차에는 기능 연결하지 않음
+            onPressed: () => context.push('/my/edit'),
             child: Text('프로필 수정', style: textTheme.labelLarge?.copyWith(color: AppColors.primary)),
         ),
       ],
