@@ -1,0 +1,5160 @@
+﻿=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\app\movie_log_app.dart ===
+import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:go_router/go_router.dart';
+import 'package:provider/provider.dart';
+
+import '../core/network/movielog_client.dart';
+import '../core/network/tmdb_client.dart';
+import '../core/storage/token_storage.dart';
+import '../data/services/auth_api_service.dart';
+import '../data/services/member_api_service.dart';
+import '../data/services/rating_api_service.dart';
+import '../data/services/sign_up_service.dart';
+import '../data/services/tmdb_movie_service.dart';
+import '../core/storage/my_ratings_storage.dart';
+import '../router/app_router.dart';
+import '../themes/app_theme.dart';
+import '../view_models/auth_view_model.dart';
+import '../view_models/learning_member_session.dart';
+
+class MovieLogApp extends StatelessWidget {
+  const MovieLogApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final tokenStorage = SecureTokenStorage(const FlutterSecureStorage());
+    final ratingsStorage = SharedPrefsMyRatingsStorage();
+    final publicClient = createMovieLogClient();
+    final authClient = createAuthMovieLogClient(tokenStorage);
+
+    return MultiProvider(
+      providers: [
+        Provider<TokenStorage>.value(value: tokenStorage),
+        Provider<MyRatingsStorage>.value(value: ratingsStorage),
+        ChangeNotifierProvider<LearningMemberSession>(
+          create: (_) => LearningMemberSession(),
+        ),
+        Provider<TmdbMovieService>(
+          create: (_) => TmdbMovieService(createTmdbClient()),
+        ),
+        Provider<AuthApiService>(
+          create: (_) => AuthApiService(publicClient),
+        ),
+        Provider<SignUpService>(
+          create: (_) => SignUpService(publicClient),
+        ),
+        Provider<MemberApiService>(
+          create: (_) => MemberApiService(authClient),
+        ),
+        Provider<RatingApiService>(
+          create: (_) => RatingApiService(publicClient, authClient),
+        ),
+        ChangeNotifierProvider<AuthViewModel>(
+          create: (context) => AuthViewModel(
+            context.read<AuthApiService>(),
+            context.read<MemberApiService>(),
+            context.read<TokenStorage>(),
+            context.read<MyRatingsStorage>(),
+          ),
+        ),
+      ],
+      child: const _MovieLogRouterApp(),
+    );
+  }
+}
+
+class _MovieLogRouterApp extends StatefulWidget {
+  const _MovieLogRouterApp();
+
+  @override
+  State<_MovieLogRouterApp> createState() => _MovieLogRouterAppState();
+}
+
+class _MovieLogRouterAppState extends State<_MovieLogRouterApp> {
+  late final GoRouter _router;
+
+  @override
+  void initState() {
+    super.initState();
+    final authViewModel = context.read<AuthViewModel>();
+    _router = AppRouter.createRouter(authViewModel);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) authViewModel.restoreSession();
+    });
+  }
+
+  @override
+  void dispose() {
+    _router.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp.router(
+      debugShowCheckedModeBanner: false,
+      title: 'MovieLog',
+      theme: AppTheme.light,
+      routerConfig: _router,
+    );
+  }
+}
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\core\config\tmdb_config.dart ===
+import 'package:flutter_dotenv/flutter_dotenv.dart';
+
+abstract final class TmdbConfig {
+  static String get accessToken => dotenv.env['TMDB_ACCESS_TOKEN'] ?? '';
+}
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\core\network\api_error.dart ===
+import 'package:dio/dio.dart';
+
+String? apiErrorCode(DioException error) {
+  final data = error.response?.data;
+  if (data is! Map<String, dynamic>) return null;
+  final code = data['code'];
+  return code is String ? code : null;
+}
+
+String? apiErrorMessage(DioException error) {
+  final data = error.response?.data;
+  if (data is! Map<String, dynamic>) return null;
+  final message = data['message'];
+  return message is String ? message : null;
+}
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\core\network\auth_interceptor.dart ===
+import 'package:dio/dio.dart';
+import '../storage/token_storage.dart';
+
+class AuthInterceptor extends Interceptor {
+  AuthInterceptor(this._storage);
+
+  final TokenStorage _storage;
+
+  bool _isProtected(RequestOptions options) {
+    final path = options.uri.path;
+    return options.uri.host == 'workbook.devnoco.com' &&
+        (path == '/v7/members/me' ||
+            path == '/v7/ratings' ||
+            path.startsWith('/v7/ratings/'));
+  }
+
+  @override
+  Future<void> onRequest(
+    RequestOptions options,
+    RequestInterceptorHandler handler,
+  ) async {
+    if (!_isProtected(options)) {
+      handler.next(options);
+      return;
+    }
+
+    options.headers.remove('Authorization');
+    try {
+      final token = await _storage.readAccessToken();
+      if (token != null && token.isNotEmpty) {
+        options.headers['Authorization'] = 'Bearer $token';
+      }
+      handler.next(options);
+    } catch (_) {
+      handler.reject(
+        DioException(
+          requestOptions: options,
+          type: DioExceptionType.unknown,
+          error: StateError('?몄쬆 ??μ냼瑜??쎌? 紐삵뻽?듬땲??'),
+        ),
+      );
+    }
+  }
+}
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\core\network\movielog_client.dart ===
+import 'package:dio/dio.dart';
+import '../storage/token_storage.dart';
+import 'auth_interceptor.dart';
+
+BaseOptions _movieLogOptions() {
+  return BaseOptions(
+    baseUrl: 'https://workbook.devnoco.com',
+    connectTimeout: const Duration(seconds: 10),
+    receiveTimeout: const Duration(seconds: 10),
+  );
+}
+
+// 怨듦컻 ?붿껌??(濡쒓렇?? 以묐났 泥댄겕, ?뚯썝媛??/ Interceptor ?놁쓬)
+Dio createMovieLogClient() {
+  return Dio(_movieLogOptions());
+}
+
+// 蹂댄샇 ?붿껌??(???뺣낫, ?됱젏 ?깅줉/?섏젙/??젣 / Interceptor ?깅줉)
+Dio createAuthMovieLogClient(TokenStorage storage) {
+  final dio = Dio(_movieLogOptions());
+  dio.interceptors.add(AuthInterceptor(storage));
+  return dio;
+}
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\core\network\tmdb_client.dart ===
+import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
+import '../config/tmdb_config.dart';
+import 'tmdb_logging_interceptor.dart';
+
+Dio createTmdbClient() {
+  final dio = Dio(
+    BaseOptions(
+      baseUrl: 'https://api.themoviedb.org/3',
+      connectTimeout: const Duration(seconds: 10),
+      receiveTimeout: const Duration(seconds: 10),
+      headers: {
+        'Authorization': 'Bearer ${TmdbConfig.accessToken}',
+        'accept': 'application/json',
+      },
+    ),
+  );
+
+  if (kDebugMode) {
+    dio.interceptors.add(TmdbLoggingInterceptor());
+  }
+
+  return dio;
+}
+
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\core\network\tmdb_logging_interceptor.dart ===
+import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
+
+class TmdbLoggingInterceptor extends Interceptor {
+  @override
+  void onRequest(RequestOptions options, RequestInterceptorHandler handler) {
+    final maskedHeaders = Map<String, dynamic>.from(options.headers);
+    if (maskedHeaders.containsKey('Authorization')) {
+      maskedHeaders['Authorization'] = 'Bearer ***';
+    }
+    if (kDebugMode) {
+      debugPrint('[TMDB ?붿껌] ${options.method} ${options.uri}');
+      debugPrint('[TMDB ?붿껌 Header] $maskedHeaders');
+      if (options.queryParameters.isNotEmpty) {
+        debugPrint('[TMDB ?붿껌 Query] ${options.queryParameters}');
+      }
+    }
+    handler.next(options);
+  }
+
+  @override
+  void onResponse(Response response, ResponseInterceptorHandler handler) {
+    if (kDebugMode) {
+      debugPrint('[TMDB ?묐떟] ${response.statusCode} ${response.requestOptions.uri}');
+    }
+    handler.next(response);
+  }
+
+  @override
+  void onError(DioException err, ErrorInterceptorHandler handler) {
+    if (kDebugMode) {
+      debugPrint('[TMDB ?ㅻ쪟] ${err.requestOptions.uri}');
+      debugPrint('[TMDB ?ㅻ쪟 ?댁슜] ${err.message}');
+    }
+    handler.next(err);
+  }
+}
+
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\core\storage\my_ratings_storage.dart ===
+import 'dart:convert';
+import 'package:shared_preferences/shared_preferences.dart';
+import '../../../data/models/rating_dto.dart';
+
+abstract interface class MyRatingsStorage {
+  Future<List<RatingDto>> readRatings();
+  Future<void> upsertRating(RatingDto rating);
+  Future<void> removeRating(int ratingId);
+  Future<void> clear();
+}
+
+class SharedPrefsMyRatingsStorage implements MyRatingsStorage {
+  static const _storageKey = 'movielog.my_ratings_cache_v1';
+
+  @override
+  Future<List<RatingDto>> readRatings() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_storageKey);
+    if (raw == null || raw.isEmpty) return const [];
+
+    final decoded = jsonDecode(raw);
+    if (decoded is! List) return const [];
+
+    return decoded
+        .whereType()
+        .map((item) => RatingDto.fromJson(Map<String, dynamic>.from(item)))
+        .toList();
+  }
+
+  Future<void> _writeRatings(List<RatingDto> list) async {
+    final prefs = await SharedPreferences.getInstance();
+    final encoded = jsonEncode(list.map((e) => e.toJson()).toList());
+    await prefs.setString(_storageKey, encoded);
+  }
+
+  @override
+  Future<void> upsertRating(RatingDto rating) async {
+    final current = await readRatings();
+    final index = current.indexWhere((e) => e.ratingId == rating.ratingId);
+    final updated = [...current];
+    if (index >= 0) {
+      updated[index] = rating;
+    } else {
+      updated.insert(0, rating);
+    }
+    await _writeRatings(updated);
+  }
+
+  @override
+  Future<void> removeRating(int ratingId) async {
+    final current = await readRatings();
+    final updated = current.where((e) => e.ratingId != ratingId).toList();
+    await _writeRatings(updated);
+  }
+
+  @override
+  Future<void> clear() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_storageKey);
+  }
+}
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\core\storage\token_storage.dart ===
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+
+abstract interface class TokenStorage {
+  Future<void> saveAccessToken(String token);
+  Future<String?> readAccessToken();
+  Future<void> deleteAccessToken();
+}
+
+class SecureTokenStorage implements TokenStorage {
+  SecureTokenStorage(this._storage);
+
+  static const _accessTokenKey = 'movielog.access_token';
+  final FlutterSecureStorage _storage;
+
+  @override
+  Future<void> saveAccessToken(String token) {
+    return _storage.write(key: _accessTokenKey, value: token);
+  }
+
+  @override
+  Future<String?> readAccessToken() {
+    return _storage.read(key: _accessTokenKey);
+  }
+
+  @override
+  Future<void> deleteAccessToken() {
+    return _storage.delete(key: _accessTokenKey);
+  }
+}
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\data\models\check_result.dart ===
+class CheckResult {
+  const CheckResult({required this.available});
+
+  final bool available;
+
+  factory CheckResult.fromJson(Map<String, dynamic> json) {
+    return CheckResult(available: json['available'] as bool);
+  }
+}
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\data\models\common_response.dart ===
+class CommonResponse<T> {
+  const CommonResponse({
+    required this.isSuccess,
+    required this.code,
+    required this.message,
+    this.result,
+  });
+
+  final bool isSuccess;
+  final String code;
+  final String message;
+  final T? result;
+
+  factory CommonResponse.fromJson(
+    Map<String, dynamic> json,
+    T Function(Object? value) parseResult,
+  ) {
+    final rawResult = json['result'];
+    return CommonResponse<T>(
+      isSuccess: json['isSuccess'] as bool,
+      code: json['code'] as String,
+      message: json['message'] as String,
+      result: rawResult == null ? null : parseResult(rawResult),
+    );
+  }
+}
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\data\models\create_member_request.dart ===
+class CreateMemberRequest {
+  const CreateMemberRequest({
+    required this.email,
+    required this.password,
+    required this.nickname,
+  });
+
+  final String email;
+  final String password;
+  final String nickname;
+
+  Map<String, dynamic> toJson() => {
+        'email': email.trim(),
+        'password': password,
+        'nickname': nickname.trim(),
+      };
+}
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\data\models\login_models.dart ===
+class LoginRequest {
+  const LoginRequest({required this.email, required this.password});
+
+  final String email;
+  final String password;
+
+  Map<String, dynamic> toJson() => {
+        'email': email.trim(),
+        'password': password,
+      };
+}
+
+class LoginResult {
+  const LoginResult({required this.nickname, required this.accessToken});
+
+  final String nickname;
+  final String accessToken;
+
+  factory LoginResult.fromJson(Map<String, dynamic> json) {
+    return LoginResult(
+      nickname: json['nickname'] as String,
+      accessToken: json['accessToken'] as String,
+    );
+  }
+}
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\data\models\member_info.dart ===
+import 'common_response.dart';
+
+class MemberInfo {
+  const MemberInfo({
+    required this.email,
+    required this.nickname,
+    required this.createdAt,
+  });
+
+  final String email;
+  final String nickname;
+  final DateTime createdAt;
+
+  factory MemberInfo.fromJson(Map<String, dynamic> json) {
+    return MemberInfo(
+      email: json['email'] as String,
+      nickname: json['nickname'] as String,
+      createdAt: DateTime.parse(json['createdAt'] as String),
+    );
+  }
+}
+
+MemberInfo parseMemberInfo(Object? data) {
+  if (data is! Map<String, dynamic>) {
+    throw StateError('???뺣낫 ?묐떟 ?뺤떇???щ컮瑜댁? ?딆뒿?덈떎.');
+  }
+  final common = CommonResponse<MemberInfo>.fromJson(
+    data,
+    (value) => MemberInfo.fromJson(value as Map<String, dynamic>),
+  );
+  final member = common.result;
+  if (member == null) {
+    throw StateError('???뺣낫 result媛 ?놁뒿?덈떎.');
+  }
+  return member;
+}
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\data\models\rating_dto.dart ===
+class RatingDto {
+  const RatingDto({
+    required this.ratingId,
+    required this.movieId,
+    required this.score,
+    required this.comment,
+    required this.createdAt,
+  });
+
+  final int ratingId;
+  final int movieId;
+  final int score;
+  final String? comment;
+  final DateTime createdAt;
+
+  RatingDto copyWith({
+    int? ratingId,
+    int? movieId,
+    int? score,
+    String? comment,
+    bool clearComment = false,
+    DateTime? createdAt,
+  }) {
+    return RatingDto(
+      ratingId: ratingId ?? this.ratingId,
+      movieId: movieId ?? this.movieId,
+      score: score ?? this.score,
+      comment: clearComment ? null : (comment ?? this.comment),
+      createdAt: createdAt ?? this.createdAt,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'ratingId': ratingId,
+    'movieId': movieId,
+    'score': score,
+    'comment': comment,
+    'createdAt': createdAt.toIso8601String(),
+  };
+
+  factory RatingDto.fromJson(Map<String, dynamic> json) => RatingDto(
+    ratingId: (json['ratingId'] as num).toInt(),
+    movieId: (json['movieId'] as num).toInt(),
+    score: (json['score'] as num).toInt(),
+    comment: json['comment'] as String?,
+    createdAt: DateTime.parse(json['createdAt'] as String),
+  );
+}
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\data\models\rating_request.dart ===
+int validateServerScore(double value) {
+  if (value < 1 || value > 5 || value != value.roundToDouble()) {
+    throw ArgumentError('?쒕쾭 ?됱젏? 1~5 ?ъ씠 ?뺤닔?ъ빞 ?⑸땲??');
+  }
+  return value.toInt();
+}
+
+class CreateRatingRequest {
+  const CreateRatingRequest({
+    required this.movieId,
+    required this.score,
+    this.comment,
+  });
+
+  final int movieId;
+  final int score;
+  final String? comment;
+
+  Map<String, dynamic> toJson() => {
+        'movieId': movieId,
+        'score': score,
+        if (comment != null && comment!.trim().isNotEmpty)
+          'comment': comment!.trim(),
+      };
+}
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\data\models\rating_with_movie.dart ===
+import 'tmdb_movie_dto.dart';
+import 'rating_dto.dart';
+
+// lib/data/models/rating_with_movie.dart 瑜??덈줈 異붽??⑸땲??
+class RatingWithMovie {
+  const RatingWithMovie({
+    required this.rating,
+    this.movie,
+  });
+
+  final RatingDto rating;
+  final TmdbMovieDto? movie; // TMDB?먯꽌 李얠? 紐삵뻽?쇰㈃ null?낅땲??
+}
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\data\models\sign_up_models.dart ===
+class SignUpResult {
+  const SignUpResult({
+    required this.memberId,
+    required this.email,
+    required this.nickname,
+  });
+
+  final int memberId;
+  final String email;
+  final String nickname;
+
+  factory SignUpResult.fromJson(Map<String, dynamic> json) {
+    return SignUpResult(
+      memberId: (json['memberId'] as num).toInt(),
+      email: json['email'] as String,
+      nickname: json['nickname'] as String,
+    );
+  }
+}
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\data\models\tmdb_genre_dto.dart ===
+class TmdbGenreDto {
+  const TmdbGenreDto({required this.id, required this.name});
+  final int id;
+  final String name;
+
+  factory TmdbGenreDto.fromJson(Map<String, dynamic> json) {
+    return TmdbGenreDto(
+      id: (json['id'] as num).toInt(),
+      name: json['name'] as String? ?? '',
+    );
+  }
+}
+
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\data\models\tmdb_movie_dto.dart ===
+import '../../models/movie.dart';
+
+class TmdbMovieDto {
+  const TmdbMovieDto({
+    required this.id,
+    required this.title,
+    required this.overview,
+    required this.posterPath,
+    required this.backdropPath,
+    required this.releaseDate,
+    required this.genreIds,
+    required this.voteAverage,
+    required this.popularity,
+  });
+
+  final int id;
+  final String title;
+  final String overview;
+  final String? posterPath;
+  final String? backdropPath;
+  final String? releaseDate;
+  final List<int> genreIds;
+  final double voteAverage;
+  final double popularity;
+
+  factory TmdbMovieDto.fromJson(Map<String, dynamic> json) {
+    return TmdbMovieDto(
+      id: (json['id'] as num).toInt(),
+      title: json['title'] as String? ?? '?쒕ぉ ?놁쓬',
+      overview: json['overview'] as String? ?? '',
+      posterPath: json['poster_path'] as String?,
+      backdropPath: json['backdrop_path'] as String?,
+      releaseDate: json['release_date'] as String?,
+      genreIds: (json['genre_ids'] as List<dynamic>? ?? const []).map((e) => (e as num).toInt()).toList(),
+      voteAverage: (json['vote_average'] as num? ?? 0).toDouble(),
+      popularity: (json['popularity'] as num? ?? 0).toDouble(),
+    );
+  }
+}
+
+extension TmdbMovieMapper on TmdbMovieDto {
+  Movie toDomain() {
+    return Movie(
+      id: id,
+      title: title,
+      originalTitle: title,
+      genre: genreIds.isNotEmpty ? genreIds.join(',') : '', // 媛꾨떒 留ㅽ븨 (?ㅼ젣??Genre API ?꾩슂)
+      year: int.tryParse(releaseDate?.split('-').first ?? '') ?? 0,
+      duration: 0, // TMDB 湲곕낯 ?묐떟?먮뒗 runtime ?놁쓬 ???곸꽭 API ?꾩슂
+      rating: voteAverage,
+      synopsis: overview,
+      posterAsset: '', // TMDB ?곗씠?곗뿉?쒕뒗 濡쒖뺄 ?먯뀑 ?ъ슜 ????
+      bannerAsset: backdropPath, // TMDB??backdropPath瑜?諛곕꼫濡??쒖슜 媛??
+      posterPath: posterPath, // ?ш린??TMDB ?ъ뒪??寃쎈줈瑜?Movie.posterPath??留ㅽ븨
+    );
+  }
+}
+
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\data\models\tmdb_movie_page_dto.dart ===
+import 'tmdb_movie_dto.dart';
+
+class TmdbMoviePageDto {
+  const TmdbMoviePageDto({
+    required this.page,
+    required this.results,
+    required this.totalPages,
+    required this.totalResults,
+  });
+
+  final int page;
+  final List<TmdbMovieDto> results;
+  final int totalPages;
+  final int totalResults;
+
+  factory TmdbMoviePageDto.fromJson(Map<String, dynamic> json) {
+    final rawResults = json['results'] as List<dynamic>? ?? const [];
+    return TmdbMoviePageDto(
+      page: (json['page'] as num).toInt(),
+      results: rawResults.map((e) => TmdbMovieDto.fromJson(e as Map<String, dynamic>)).toList(),
+      totalPages: (json['total_pages'] as num? ?? 1).toInt(),
+      totalResults: (json['total_results'] as num? ?? 0).toInt(),
+    );
+  }
+}
+
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\data\services\auth_api_service.dart ===
+import 'package:dio/dio.dart';
+import '../models/common_response.dart';
+import '../models/login_models.dart';
+
+class AuthApiService {
+  AuthApiService(this._dio);
+
+  final Dio _dio;
+
+  Future<LoginResult> login(LoginRequest request) async {
+    final response = await _dio.post('/v7/auth/login', data: request.toJson());
+    final data = response.data;
+    if (data is! Map<String, dynamic>) {
+      throw StateError('濡쒓렇???묐떟 ?뺤떇???щ컮瑜댁? ?딆뒿?덈떎.');
+    }
+    final common = CommonResponse<LoginResult>.fromJson(
+      data,
+      (value) => LoginResult.fromJson(value as Map<String, dynamic>),
+    );
+    final result = common.result;
+    if (result == null) {
+      throw StateError('濡쒓렇??result媛 ?놁뒿?덈떎.');
+    }
+    return result;
+  }
+}
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\data\services\fake_movie_service.dart ===
+import '../../models/movie.dart';
+
+enum MovieLoadMode { success, empty, failure }
+
+class MovieLoadException implements Exception {
+  const MovieLoadException(this.message);
+  final String message;
+}
+
+class FakeMovieService {
+  const FakeMovieService();
+
+  Future<List<Movie>> fetchMovies({
+    MovieLoadMode mode = MovieLoadMode.success,
+  }) async {
+    await Future<void>.delayed(const Duration(milliseconds: 800));
+    return switch (mode) {
+      MovieLoadMode.success => mockMovies,
+      MovieLoadMode.empty => const <Movie>[],
+      MovieLoadMode.failure =>
+        throw const MovieLoadException('?곹솕瑜?遺덈윭?ㅼ? 紐삵뻽?듬땲?? ?ㅽ듃?뚰겕 ?곌껐???뺤씤?댁＜?몄슂.'),
+    };
+  }
+}
+
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\data\services\member_api_service.dart ===
+import 'package:dio/dio.dart';
+import '../models/member_info.dart';
+
+class MemberApiService {
+  MemberApiService(this._authDio);
+
+  final Dio _authDio;
+
+  Future<MemberInfo> fetchMe() async {
+    final response = await _authDio.get('/v7/members/me');
+    return parseMemberInfo(response.data);
+  }
+
+  Future<MemberInfo> updateNickname(String nickname) async {
+    final response = await _authDio.patch(
+      '/v7/members/me',
+      data: {'nickname': nickname},
+    );
+    return parseMemberInfo(response.data);
+  }
+}
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\data\services\rating_api_service.dart ===
+import 'package:dio/dio.dart';
+import '../models/common_response.dart';
+import '../models/rating_dto.dart';
+import '../models/rating_request.dart';
+
+RatingDto parseRatingResult(Object? data) {
+  if (data is! Map<String, dynamic>) {
+    throw StateError('?됱젏 ?묐떟 ?뺤떇???щ컮瑜댁? ?딆뒿?덈떎.');
+  }
+  final common = CommonResponse<RatingDto>.fromJson(
+    data,
+    (value) => RatingDto.fromJson(value as Map<String, dynamic>),
+  );
+  final rating = common.result;
+  if (rating == null) {
+    throw StateError('?됱젏 result媛 ?놁뒿?덈떎.');
+  }
+  return rating;
+}
+
+List<RatingDto> parseRatingList(Object? data) {
+  if (data is! List) {
+    throw StateError('?됱젏 紐⑸줉 ?묐떟? 諛곗뿴?댁뼱???⑸땲??');
+  }
+  return data
+      .map((value) => RatingDto.fromJson(value as Map<String, dynamic>))
+      .toList();
+}
+
+class RatingApiService {
+  RatingApiService(this._publicDio, this._authDio);
+
+  final Dio _publicDio;
+  final Dio _authDio;
+
+  Future<List<RatingDto>> fetchMyRatings(int memberId) async {
+    final response = await _publicDio.get('/v7/members/$memberId/ratings');
+    return parseRatingList(response.data);
+  }
+
+  Future<RatingDto> createRating(CreateRatingRequest request) async {
+    final response = await _authDio.post(
+      '/v7/ratings',
+      data: request.toJson(),
+    );
+    return parseRatingResult(response.data);
+  }
+
+  Future<RatingDto> updateRating({
+    required int ratingId,
+    required int score,
+    String? comment,
+  }) async {
+    final response = await _authDio.patch(
+      '/v7/ratings/$ratingId',
+      data: {'score': score, 'comment': comment},
+    );
+    return parseRatingResult(response.data);
+  }
+
+  Future<void> deleteRating(int ratingId) async {
+    final response = await _authDio.delete('/v7/ratings/$ratingId');
+    if (response.statusCode != 200) {
+      throw StateError('?덉긽?섏? 紐삵븳 ??젣 ?묐떟: ${response.statusCode}');
+    }
+  }
+}
+
+String writeMyRatingsErrorMessage(DioException error) {
+  final status = error.response?.statusCode;
+  if (status == 400) return 'memberId ?뺤떇???ㅼ떆 ?뺤씤??二쇱꽭??';
+  if (status == 404) return '議댁옱?섏? ?딅뒗 ?뚯썝?낅땲??';
+  return '?됱젏??遺덈윭?ㅼ? 紐삵뻽?듬땲?? ?좎떆 ???ㅼ떆 ?쒕룄??二쇱꽭??';
+}
+
+String writeErrorMessage(DioException error) {
+  final data = error.response?.data;
+  final common = data is Map<String, dynamic>
+      ? CommonResponse<Object?>.fromJson(data, (value) => value)
+      : null;
+  return common?.message ?? '?붿껌???ㅽ뙣?덉뒿?덈떎. ?좎떆 ???ㅼ떆 ?쒕룄??二쇱꽭??';
+}
+
+bool shouldRefreshAfterRatingError(DioException error) {
+  final data = error.response?.data;
+  final code = data is Map<String, dynamic> ? data['code'] as String? : null;
+  return code == 'COMMON403' || code == 'COMMON404' || code == 'RATING404_1';
+}
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\data\services\sign_up_service.dart ===
+import 'package:dio/dio.dart';
+import '../models/check_result.dart';
+
+import '../models/common_response.dart';
+import '../models/create_member_request.dart';
+import '../models/sign_up_models.dart';
+
+class SignUpService {
+  SignUpService(this._dio);
+  final Dio _dio;
+
+  Future<bool> checkNickname(String nickname) async {
+    final encoded = Uri.encodeComponent(nickname.trim());
+    final response = await _dio.get('/v5/members/nickname/$encoded');
+    return CheckResult.fromJson(response.data as Map<String, dynamic>).available;
+  }
+
+  Future<bool> checkEmail(String email) async {
+    final encoded = Uri.encodeComponent(email.trim());
+    final response = await _dio.get('/v5/members/email/$encoded');
+    return CheckResult.fromJson(response.data as Map<String, dynamic>).available;
+  }
+
+  // lib/data/services/sign_up_service.dart
+  // 湲곗〈 SignUpService ?대옒??援?MemberCheckService) ?대???異붽??⑸땲??
+  Future<CommonResponse<SignUpResult>> signUp(
+    CreateMemberRequest request,
+  ) async {
+    final response = await _dio.post(
+      '/v6/members',
+      data: request.toJson(),
+    );
+
+    return CommonResponse<SignUpResult>.fromJson(
+      response.data as Map<String, dynamic>,
+      (value) => SignUpResult.fromJson(value as Map<String, dynamic>),
+    );
+  }
+
+  // lib/data/services/sign_up_service.dart ??CommonResponse? ?④퍡 ?〓땲??
+  String writeSignUpErrorMessage(DioException error) {
+    final data = error.response?.data;
+    final common = data is Map<String, dynamic>
+      ? CommonResponse<Object?>.fromJson(data, (value) => value)
+      : null;
+    return common?.message ?? '?뚯썝媛?낆뿉 ?ㅽ뙣?덉뒿?덈떎. ?좎떆 ???ㅼ떆 ?쒕룄??二쇱꽭??';
+  }
+}
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\data\services\tmdb_movie_service.dart ===
+import 'package:dio/dio.dart';
+import '../models/tmdb_movie_page_dto.dart';
+import '../models/tmdb_genre_dto.dart';
+import '../models/tmdb_movie_dto.dart';
+
+class TmdbMovieService {
+  TmdbMovieService(this._dio);
+  final Dio _dio;
+
+  Future<TmdbMoviePageDto> fetchPopular({int page = 1}) async {
+    final response = await _dio.get('/movie/popular', queryParameters: {'language': 'ko-KR', 'page': page});
+    return TmdbMoviePageDto.fromJson(response.data as Map<String, dynamic>);
+  }
+
+  Future<TmdbMoviePageDto> discoverMovies({required int page, int? genreId}) async {
+    final response = await _dio.get('/discover/movie', queryParameters: {
+      'language': 'ko-KR',
+      'page': page,
+      'sort_by': 'popularity.desc',
+      'include_adult': false,
+      'include_video': false,
+      if (genreId != null) 'with_genres': genreId,
+    });
+    return TmdbMoviePageDto.fromJson(response.data as Map<String, dynamic>);
+  }
+
+  Future<List<TmdbGenreDto>> fetchGenres() async {
+    final response = await _dio.get('/genre/movie/list', queryParameters: {'language': 'ko'});
+    final data = response.data as Map<String, dynamic>;
+    final genres = data['genres'] as List<dynamic>? ?? const [];
+    return genres.map((e) => TmdbGenreDto.fromJson(e as Map<String, dynamic>)).toList();
+  }
+
+  // lib/data/services/tmdb_movie_service.dart ??異붽??⑸땲??
+  Future<TmdbMovieDto> fetchMovieDetail(int movieId) async {
+    final response = await _dio.get(
+      '/movie/$movieId',
+      queryParameters: {'language': 'ko-KR'},
+    );
+    return TmdbMovieDto.fromJson(response.data as Map<String, dynamic>);
+  }
+
+  Future<TmdbMovieDto?> findMovieById(int movieId) async {
+  try {
+    return await fetchMovieDetail(movieId);
+  } on DioException catch (error) {
+    if (error.response?.statusCode == 404) return null;
+    rethrow;
+  }
+}
+}
+
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\main.dart ===
+import 'package:flutter/material.dart';
+import 'package:flutter_dotenv/flutter_dotenv.dart';
+import 'app/movie_log_app.dart';
+
+Future<void> asyncMain() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await dotenv.load(fileName: '.env');
+}
+
+void main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await dotenv.load(fileName: '.env');
+  runApp(const MovieLogApp());
+}
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\models\movie.dart ===
+class Movie {
+  final int id;
+  final String title;
+  final String originalTitle;
+  final String genre;
+  final int year;
+  final int duration;
+  final double rating;
+  final String synopsis;
+  final String posterAsset; // ?몃줈 ?ъ뒪??(紐⑸줉??
+  final String? bannerAsset; // 媛濡?諛곕꼫 (?곸꽭?붾㈃ 諛???移대뱶??
+  final String? posterPath; // 異붽?
+
+  const Movie({
+    required this.id,
+    required this.title,
+    required this.originalTitle,
+    required this.genre,
+    required this.year,
+    required this.duration,
+    required this.rating,
+    required this.synopsis,
+    required this.posterAsset,
+    this.bannerAsset,
+    this.posterPath,
+  });
+}
+
+const List<Movie> mockMovies = [
+  Movie(
+    id: 1,
+    title: '蹂꾨튆 ?꾨옒 ?곕━',
+    originalTitle: 'US UNDER THE STARLIGHT',
+    genre: '濡쒕㎤???쒕씪留?,
+    year: 2023,
+    duration: 120,
+    rating: 4.5,
+    synopsis: '諛붿걶 ?꾨? ?ы쉶 ?띿뿉???쒕줈??議댁옱瑜??딄퀬 ?댁븘媛?????⑤?媛 ?곗뿰??怨꾧린濡??묒? 泥쒕Ц??먯꽌 留뚮굹寃??⑸땲?? 留ㅼ씪 諛?蹂꾩쓣 愿痢≫븯硫?怨쇨굅???곸쿂瑜?移섏쑀?섍퀬, 蹂꾩옄由ъ쿂??蹂?⑥뾾???쒕줈??紐⑥뒿???듯빐 ?ロ??덈뜕 留덉쓬??臾몄쓣 ?쒖꽌???댁뼱媛???곕쑜??濡쒕㎤???댁빞湲곗엯?덈떎.',
+    posterAsset: 'assets/images/poster_starlight.jpg',
+    bannerAsset: 'assets/images/hero_starlight.jpg',
+  ),
+  Movie(
+    id: 2,
+    title: '?곗＜???앹뿉??,
+    originalTitle: 'ECHOS OF THE VOID',
+    genre: 'SF',
+    year: 2024,
+    duration: 130,
+    rating: 4.2,
+    synopsis: '?몃쪟??留덉?留??щ쭩???덇퀬 誘몄????곗＜ 怨듦컙?쇰줈 ?좊궃 ?먰뿕??먮뱾??寃る뒗 寃쎌씠濡?퀬???섎궃???ъ젙??洹몃┰?덈떎. ?덉긽移?紐삵븳 ?꾪삊 ?띿뿉????먮뱾? ?앹〈???꾪븳 ?ы닾瑜?踰뚯씠硫? ?곗＜ 源딆? 怨녹뿉 ?쏀엺 嫄곕???鍮꾨?怨?留덉＜?섍쾶 ?섎뒗 SF ??묒엯?덈떎.',
+    posterAsset: 'assets/images/poster_void.jpg',
+  ),
+  Movie(
+    id: 3,
+    title: '湲곗뼲????,
+    originalTitle: 'WHISPERING WOODS',
+    genre: '?좊땲硫붿씠??,
+    year: 2022,
+    duration: 110,
+    rating: 4.9,
+    synopsis: '?곗뿰???좊퉬濡쒖슫 ?뺣졊?ㅼ씠 ?닿퀬 ?덈뒗 湲곗뼲???뀁뿉 諛쒖쓣 ?ㅼ씤 二쇱씤怨듭씠 ?껋뼱踰꾨┛ ?먯떊??怨쇨굅? 留덉＜?섎뒗 紐⑦뿕???댁븯?듬땲?? ?좊퉬濡쒖슫 留덈쾿怨??곕쑜???곗젙???댁슦?ъ쭊 ?뀁냽 ?ъ젙???듯빐 吏꾩젙???먯븘瑜?李얠븘媛??媛먮룞?곸씤 ?좊땲硫붿씠?섏엯?덈떎.',
+    posterAsset: 'assets/images/poster_woods.jpg',
+  ),
+  Movie(
+    id: 4,
+    title: '諛ㅼ쓽 洹몃┝??,
+    originalTitle: 'NIGHT SHADOWS',
+    genre: '?ㅻ┫??,
+    year: 2024,
+    duration: 145,
+    rating: 3.8,
+    synopsis: '?붾젮???ㅼ삩?ъ씤 ?ㅼ뿉 ?④꺼吏??꾩떆???대몺 ?띿뿉???곗뇙?곸쑝濡?踰뚯뼱吏??誘몄뒪?곕━???ш굔?ㅼ쓣 ?뚰뿤移섎뒗 ?뺤궗???댁빞湲곗엯?덈떎. ?⑥꽌媛 ?щ씪吏?誘멸턿???ш굔??已볦쑝硫??앹뾾??異붽꺽?꾩씠 ?댁뼱吏怨? ?곸긽議곗감 ?섏? 紐삵븳 異⑷꺽?곸씤 吏꾩떎怨?留덉＜?섍쾶 ?섎뒗 ??留됲엳???ㅻ┫?ъ엯?덈떎.',
+    posterAsset: 'assets/images/poster_shadows.jpg',
+  ),
+];
+
+Movie? findMovieById(int? id) {
+  for (final movie in mockMovies) {
+    if (movie.id == id) return movie;
+  }
+  return null;
+}
+
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\practice.dart ===
+// Movie Class ?묒꽦
+class Movie {
+  const Movie({required this.id, required this.title});
+  final int id;
+  final String title;
+}
+
+void main() {
+  // ?곹솕 3媛쒕? List<Movie>???ｊ린
+  final movies = <Movie>[
+    const Movie(id: 1, title: '??댄???),
+    const Movie(id: 2, title: '?명꽣?ㅽ뀛??),
+    const Movie(id: 3, title: '?ㅻ뵒?몄씠'),
+  ];
+
+  // for ?먮뒗 map???ъ슜???곹솕 ?쒕ぉ 異쒕젰
+  print('--- ?곹솕 紐⑸줉 ---');
+  for (final movie in movies) {
+    print(movie.title);
+  }
+
+  // nullable ?됰꽕?꾩쓣 ?덉쟾??湲곕낯媛믪쑝濡?蹂??
+  print('\n--- ?됰꽕??泥섎━ ---');
+  String? nickname; // ?꾩옱 媛믪쓣 吏?뺥븯吏 ?딆븘 null ?곹깭
+  String safeNickname = nickname ?? '寃뚯뒪??; 
+  print('?섏쁺?⑸땲?? $safeNickname??');
+}
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\repositories\genre_preference.dart ===
+import 'package:shared_preferences/shared_preferences.dart';
+
+class GenrePreference {
+  GenrePreference({SharedPreferences? preferences})
+      : _preferencesFuture = preferences != null ? Future.value(preferences) : SharedPreferences.getInstance();
+
+  static const _selectedGenreKey = 'selected_genre';
+  final Future<SharedPreferences> _preferencesFuture;
+
+  Future<String> read() async {
+    final prefs = await _preferencesFuture;
+    return prefs.getString(_selectedGenreKey) ?? '?꾩껜';
+  }
+
+  Future<void> save(String genre) async {
+    final prefs = await _preferencesFuture;
+    await prefs.setString(_selectedGenreKey, genre);
+  }
+
+  Future<void> clear() async {
+    final prefs = await _preferencesFuture;
+    await prefs.remove(_selectedGenreKey);
+  }
+}
+
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\router\app_router.dart ===
+import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
+import 'package:provider/provider.dart';
+
+import '../data/models/tmdb_movie_dto.dart';
+import '../data/services/member_api_service.dart';
+import '../data/services/rating_api_service.dart';
+import '../data/services/tmdb_movie_service.dart';
+import '../core/storage/my_ratings_storage.dart';
+import '../screens/edit_profile_screen.dart';
+import '../screens/home_screen.dart';
+import '../screens/login_screen.dart';
+import '../screens/main_screen.dart';
+import '../screens/movie_detail_loader.dart';
+import '../screens/movie_list_screen.dart';
+import '../screens/my_ratings_screen.dart';
+import '../screens/profile_screen.dart';
+import '../screens/register_screen.dart';
+import '../screens/splash_screen.dart';
+import '../view_models/auth_view_model.dart';
+import '../view_models/edit_profile_view_model.dart';
+import '../view_models/learning_member_session.dart';
+import '../view_models/movie_home_view_model.dart';
+import '../view_models/movie_list_view_model.dart';
+import '../view_models/my_ratings_view_model.dart';
+import '../widgets/movielog_button.dart';
+
+String? authRedirect(AuthStatus status, String location) {
+  const publicPaths = {'/login', '/register'};
+  final atStart = location == '/start';
+  final atPublic = publicPaths.contains(location);
+
+  return switch (status) {
+    AuthStatus.initializing || AuthStatus.retryRequired =>
+      atStart ? null : '/start',
+    AuthStatus.signedOut || AuthStatus.authenticating =>
+      atPublic ? null : '/login',
+    AuthStatus.signedIn => (atStart || atPublic) ? '/home' : null,
+  };
+}
+
+class AppRouter {
+  AppRouter._();
+
+  static final rootNavigatorKey = GlobalKey<NavigatorState>();
+
+  static GoRouter createRouter(AuthViewModel authViewModel) {
+    return GoRouter(
+      initialLocation: '/start',
+      navigatorKey: rootNavigatorKey,
+      refreshListenable: authViewModel,
+      redirect: (context, state) {
+        return authRedirect(authViewModel.status, state.uri.path);
+      },
+      routes: [
+        GoRoute(
+          path: '/start',
+          builder: (context, state) {
+            final auth = context.watch<AuthViewModel>();
+            return SplashScreen(
+              message: auth.message,
+              onRetry: auth.status == AuthStatus.retryRequired
+                  ? auth.restoreSession
+                  : null,
+            );
+          },
+        ),
+        GoRoute(
+          path: '/login',
+          builder: (context, state) => const LoginScreen(),
+        ),
+        GoRoute(
+          path: '/register',
+          builder: (context, state) => const SignUpScreen(),
+        ),
+        ShellRoute(
+          builder: (context, state, child) {
+            return MainScreen(
+              currentIndex: indexFromLocation(state.uri.path),
+              child: child,
+            );
+          },
+          routes: [
+            GoRoute(
+              path: '/home',
+              builder: (context, state) {
+                return ChangeNotifierProvider<MovieHomeViewModel>(
+                  create: (context) => MovieHomeViewModel(
+                    context.read<TmdbMovieService>(),
+                  )..loadPopular(),
+                  child: const HomeScreen(),
+                );
+              },
+            ),
+            GoRoute(
+              path: '/movies',
+              builder: (context, state) {
+                return ChangeNotifierProvider<MovieListViewModel>(
+                  create: (context) => MovieListViewModel(
+                    context.read<TmdbMovieService>(),
+                  )..loadInitial(),
+                  child: const MovieListScreen(),
+                );
+              },
+              routes: [
+                GoRoute(
+                  path: ':movieId',
+                  parentNavigatorKey: rootNavigatorKey,
+                  builder: (context, state) {
+                    final id = int.tryParse(state.pathParameters['movieId'] ?? '');
+                    if (id == null || id < 1) {
+                      return const Scaffold(
+                        body: Center(child: Text('?곹솕 ID媛 ?щ컮瑜댁? ?딆뒿?덈떎.')),
+                      );
+                    }
+                    final extra = state.extra;
+                    return MovieDetailLoader(
+                      movieId: id,
+                      initialMovie: extra is TmdbMovieDto && extra.id == id
+                          ? extra
+                          : null,
+                    );
+                  },
+                ),
+              ],
+            ),
+            GoRoute(
+              path: '/my',
+              builder: (context, state) => const ProfileScreen(),
+              routes: [
+                GoRoute(
+                  path: 'profile/edit',
+                  parentNavigatorKey: rootNavigatorKey,
+                  builder: (context, state) {
+                    final auth = context.watch<AuthViewModel>();
+                    if (auth.member == null) {
+                      return Scaffold(
+                        appBar: AppBar(
+                          centerTitle: true,
+                          title: const Text('?꾨줈???섏젙'),
+                        ),
+                        body: Center(
+                          child: auth.memberStatus == MemberLoadStatus.error
+                              ? MovieLogButton(
+                                  label: '?ㅼ떆 ?쒕룄',
+                                  onPressed: () =>
+                                      auth.loadMember(force: true),
+                                )
+                              : const CircularProgressIndicator(),
+                        ),
+                      );
+                    }
+                    return ChangeNotifierProvider<EditProfileViewModel>(
+                      create: (context) => EditProfileViewModel(
+                        context.read<MemberApiService>(),
+                        auth,
+                      ),
+                      child: const EditProfileScreen(),
+                    );
+                  },
+                ),
+                GoRoute(
+                  path: 'ratings',
+                  parentNavigatorKey: rootNavigatorKey,
+                  builder: (context, state) {
+                    final auth = context.read<AuthViewModel>();
+                    final id = context.read<LearningMemberSession>().memberId ?? 1;
+                    final ratingsStorage = context.read<MyRatingsStorage>();
+
+                    return ChangeNotifierProvider<MyRatingsViewModel>(
+                      create: (context) => MyRatingsViewModel(
+                        context.read<RatingApiService>(),
+                        context.read<TmdbMovieService>(),
+                        auth,
+                        id,
+                        ratingsStorage,
+                      )..load(),
+                      child: const MyRatingsScreen(),
+                    );
+                  },
+                ),
+              ],
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  static int indexFromLocation(String path) {
+    if (path.startsWith('/movies')) return 1;
+    if (path.startsWith('/my')) return 2;
+    return 0;
+  }
+}
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\screens\edit_profile_screen.dart ===
+import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
+import 'package:provider/provider.dart';
+
+import '../view_models/auth_view_model.dart';
+import '../view_models/edit_profile_view_model.dart';
+import '../widgets/movielog_button.dart';
+
+class EditProfileScreen extends StatefulWidget {
+  const EditProfileScreen({super.key});
+
+  @override
+  State<EditProfileScreen> createState() => _EditProfileScreenState();
+}
+
+class _EditProfileScreenState extends State<EditProfileScreen> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    final member = context.read<AuthViewModel>().member;
+    _controller = TextEditingController(text: member?.nickname ?? '');
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    final viewModel = context.read<EditProfileViewModel>();
+    final messenger = ScaffoldMessenger.of(context);
+    final router = GoRouter.of(context);
+
+    final success = await viewModel.save(_controller.text);
+    if (!mounted) return;
+
+    if (success) {
+      messenger.showSnackBar(const SnackBar(content: Text('?꾨줈?꾩쓣 ?섏젙?덉뼱??')));
+      router.pop();
+    } else if (viewModel.message != null) {
+      messenger.showSnackBar(SnackBar(content: Text(viewModel.message!)));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final email = context.select<AuthViewModel, String?>((a) => a.member?.email);
+
+    return Consumer<EditProfileViewModel>(
+      builder: (context, viewModel, child) {
+        final saving = viewModel.status == EditProfileStatus.saving;
+        return PopScope(
+          canPop: !saving,
+          child: Scaffold(
+            appBar: AppBar(centerTitle: true, title: const Text('?꾨줈???섏젙')),
+            body: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                children: [
+                  TextFormField(
+                    initialValue: email,
+                    enabled: false,
+                    decoration: const InputDecoration(labelText: '?대찓??),
+                  ),
+                  const SizedBox(height: 16),
+                  TextField(
+                    controller: _controller,
+                    enabled: !saving,
+                    maxLength: 12,
+                    decoration: InputDecoration(
+                      labelText: '?됰꽕??,
+                      errorText: viewModel.nicknameError,
+                    ),
+                  ),
+                  const Spacer(),
+                  SizedBox(
+                    width: double.infinity,
+                    child: MovieLogButton(
+                      label: '???,
+                      isLoading: saving,
+                      onPressed: saving ? null : _submit,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\screens\home_screen.dart ===
+import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
+import 'package:provider/provider.dart';
+
+import '../themes/app_colors.dart';
+import '../themes/app_text_styles.dart';
+
+import '../view_models/movie_home_view_model.dart';
+
+import '../widgets/tmdb_poster_image.dart';
+
+class HomeScreen extends StatelessWidget {
+  const HomeScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Consumer<MovieHomeViewModel>(
+      builder: (context, viewModel, child) {
+        if (viewModel.status == MovieHomeLoadStatus.loading) {
+          return const Scaffold(
+            body: Center(
+              child: CircularProgressIndicator(),
+            ),
+          );
+        }
+
+        if (viewModel.status == MovieHomeLoadStatus.error) {
+          return Scaffold(
+            body: Center(
+              child: Text(
+                viewModel.message ?? '?ㅻ쪟媛 諛쒖깮?덉뒿?덈떎.',
+              ),
+            ),
+          );
+        }
+
+        if (viewModel.popular.isEmpty) {
+          return const Scaffold(
+            body: Center(
+              child: Text(
+                '?멸린 ?곹솕媛 ?놁뒿?덈떎.',
+              ),
+            ),
+          );
+        }
+
+        final featuredMovie = viewModel.popular.first;
+
+        return Scaffold(
+          appBar: AppBar(
+            title: const Text(
+              'MovieLog',
+              style: TextStyle(
+                color: AppColors.violet,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            centerTitle: false,
+            actions: [
+              IconButton(
+                icon: const Icon(
+                  Icons.search,
+                  color: AppColors.violet,
+                ),
+                onPressed: () {},
+              ),
+            ],
+          ),
+          body: SingleChildScrollView(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  '?ㅻ뒛? ?대뼡\n?곹솕瑜?蹂쇨퉴??',
+                  style: AppTextStyles.titleLarge,
+                ),
+
+                const SizedBox(height: 24),
+
+                GestureDetector(
+                  onTap: () => context.push(
+                    '/movies/${featuredMovie.id}',
+                    extra: featuredMovie,
+                    ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(20),
+                    child: Stack(
+                      children: [
+                        TmdbPosterImage(
+                          posterPath: featuredMovie.posterPath,
+                          width: double.infinity,
+                          height: 480,
+                          fit: BoxFit.cover,
+                        ),
+
+                        Container(
+                          width: double.infinity,
+                          height: 480,
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              colors: [
+                                Colors.transparent,
+                                Colors.black.withOpacity(0.8),
+                              ],
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                            ),
+                          ),
+                        ),
+
+                        Positioned(
+                          left: 24,
+                          right: 24,
+                          bottom: 24,
+                          child: Column(
+                            crossAxisAlignment:
+                                CrossAxisAlignment.start,
+                            children: [
+                              Container(
+                                padding:
+                                    const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 6,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: AppColors.violet,
+                                  borderRadius:
+                                      BorderRadius.circular(16),
+                                ),
+                                child: const Text(
+                                  '異붿쿇 ?좎옉',
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ),
+
+                              const SizedBox(height: 12),
+
+                              Text(
+                                featuredMovie.title,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 28,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+
+                              const SizedBox(height: 4),
+
+                              Text(
+                                featuredMovie.releaseDate ?? '',
+                                style: const TextStyle(
+                                  color: Colors.white70,
+                                ),
+                              ),
+
+                              const SizedBox(height: 20),
+
+                              SizedBox(
+                                width: double.infinity,
+                                child: ElevatedButton.icon(
+                                  onPressed: () {
+                                    context.push(
+                                      '/movies/${featuredMovie.id}',
+                                      extra: featuredMovie,
+                                    );
+                                  },
+                                  icon: const Icon(
+                                    Icons.info_outline,
+                                    color: Colors.white,
+                                  ),
+                                  label: const Text(
+                                    '?곸꽭蹂닿린',
+                                    style: TextStyle(
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                  style:
+                                      ElevatedButton.styleFrom(
+                                    backgroundColor:
+                                        AppColors.violet,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+
+                const SizedBox(height: 40),
+
+                Row(
+                  mainAxisAlignment:
+                      MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text(
+                      '?멸린 ?곹솕',
+                      style: AppTextStyles.titleMediumB,
+                    ),
+                    TextButton(
+                      onPressed: () {
+                        context.go('/movies');
+                      },
+                      child: const Text(
+                        '?꾩껜蹂닿린 >',
+                        style: TextStyle(
+                          color: AppColors.violet,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+
+                const SizedBox(height: 16),
+
+                SizedBox(
+                  height: 260,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    itemCount: viewModel.popular.length,
+                    separatorBuilder: (_, __) =>
+                        const SizedBox(width: 12),
+                    itemBuilder: (context, index) {
+                      final movie =
+                          viewModel.popular[index];
+
+                      return GestureDetector(
+                        onTap: () {
+                          context.push(
+                            '/movies/${movie.id}',
+                            extra: movie,
+                          );
+                        },
+                        child: SizedBox(
+                          width: 150,
+                          child: Column(
+                            children: [
+                              Expanded(
+                                child: ClipRRect(
+                                  borderRadius:
+                                      BorderRadius.circular(12),
+                                  child: TmdbPosterImage(
+                                    posterPath:
+                                        movie.posterPath,
+                                    width: 150,
+                                    height: 220,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              Text(
+                                movie.title,
+                                maxLines: 2,
+                                overflow:
+                                    TextOverflow.ellipsis,
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\screens\login_screen.dart ===
+import 'package:flutter/material.dart';
+import 'package:flutter_svg/flutter_svg.dart';
+import 'package:go_router/go_router.dart';
+import 'package:provider/provider.dart';
+
+import '../view_models/auth_view_model.dart';
+import '../widgets/movielog_button.dart';
+
+class LoginScreen extends StatefulWidget {
+  const LoginScreen({super.key});
+
+  @override
+  State<LoginScreen> createState() => _LoginScreenState();
+}
+
+class _LoginScreenState extends State<LoginScreen> {
+  final _formKey = GlobalKey<FormState>();
+  final _email = TextEditingController();
+  final _password = TextEditingController();
+  late final AuthViewModel _auth;
+
+  @override
+  void initState() {
+    super.initState();
+    _auth = context.read<AuthViewModel>();
+    _auth.addListener(_showSessionExpired);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _showSessionExpired());
+  }
+
+  void _showSessionExpired() {
+    if (!mounted || !_auth.sessionExpired) return;
+    _auth.consumeSessionExpired();
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        const SnackBar(content: Text('濡쒓렇?몄씠 留뚮즺?먯뼱?? ?ㅼ떆 濡쒓렇?명빐 二쇱꽭??')),
+      );
+  }
+
+  @override
+  void dispose() {
+    _auth.removeListener(_showSessionExpired);
+    _email.dispose();
+    _password.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final auth = context.watch<AuthViewModel>();
+    final loading = auth.status == AuthStatus.authenticating;
+    final enabled = !loading && !auth.storageCleanupInProgress;
+
+    return Scaffold(
+      appBar: AppBar(
+        centerTitle: true,
+        title: const Text('濡쒓렇??),
+        automaticallyImplyLeading: false,
+      ),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: Form(
+          key: _formKey,
+          child: Column(
+            children: [
+              const SizedBox(height: 64),
+              SvgPicture.asset(
+                'assets/logos/movielog_logo.svg',
+                width: 84,
+                height: 84,
+              ),
+              const SizedBox(height: 24),
+              const Text('MovieLog??濡쒓렇??),
+              const SizedBox(height: 48),
+              TextFormField(
+                controller: _email,
+                enabled: enabled,
+                keyboardType: TextInputType.emailAddress,
+                decoration: const InputDecoration(labelText: '?대찓??),
+                validator: (value) =>
+                    (value?.trim().isEmpty ?? true) ? '?대찓?쇱쓣 ?낅젰??二쇱꽭??' : null,
+              ),
+              const SizedBox(height: 24),
+              TextFormField(
+                controller: _password,
+                enabled: enabled,
+                obscureText: true,
+                decoration: const InputDecoration(labelText: '鍮꾨?踰덊샇'),
+                validator: (value) =>
+                    (value?.isEmpty ?? true) ? '鍮꾨?踰덊샇瑜??낅젰??二쇱꽭??' : null,
+              ),
+              if (auth.message != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: Text(
+                    auth.message!,
+                    style: TextStyle(color: Theme.of(context).colorScheme.error),
+                  ),
+                ),
+              const SizedBox(height: 48),
+              MovieLogButton(
+                label: '濡쒓렇??,
+                width: double.infinity,
+                isLoading: loading,
+                onPressed: enabled
+                    ? () {
+                        if (_formKey.currentState!.validate()) {
+                          _auth.login(_email.text.trim(), _password.text);
+                        }
+                      }
+                    : null,
+              ),
+              const SizedBox(height: 16),
+              TextButton(
+                onPressed: enabled ? () => context.push('/register') : null,
+                child: const Text('?뚯썝媛??),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\screens\main_screen.dart ===
+import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
+import 'package:provider/provider.dart';
+
+import '../themes/app_colors.dart';
+import '../view_models/auth_view_model.dart';
+
+class MainScreen extends StatefulWidget {
+  const MainScreen({
+    super.key,
+    required this.currentIndex,
+    required this.child,
+  });
+
+  final int currentIndex;
+  final Widget child;
+
+  @override
+  State<MainScreen> createState() => _MainScreenState();
+}
+
+class _MainScreenState extends State<MainScreen> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        context.read<AuthViewModel>().loadMember();
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: widget.child,
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: widget.currentIndex,
+        indicatorColor: AppColors.violet.withOpacity(0.2),
+        onDestinationSelected: (index) {
+          switch (index) {
+            case 0:
+              context.go('/home');
+              break;
+            case 1:
+              context.go('/movies');
+              break;
+            case 2:
+              context.go('/my');
+              break;
+          }
+        },
+        destinations: const [
+          NavigationDestination(
+            icon: Icon(Icons.home_outlined),
+            selectedIcon: Icon(Icons.home),
+            label: '??,
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.movie_outlined),
+            selectedIcon: Icon(Icons.movie),
+            label: '?곹솕',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.person_outline),
+            selectedIcon: Icon(Icons.person),
+            label: '留덉씠',
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\screens\movie_detail_loader.dart ===
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../core/storage/my_ratings_storage.dart';
+import '../data/models/tmdb_movie_dto.dart';
+import '../data/services/rating_api_service.dart';
+import '../data/services/tmdb_movie_service.dart';
+import '../view_models/auth_view_model.dart';
+import '../view_models/movie_detail_view_model.dart';
+import 'movie_detail_screen.dart';
+
+class MovieDetailLoader extends StatefulWidget {
+  const MovieDetailLoader({
+    super.key,
+    required this.movieId,
+    this.initialMovie,
+  });
+
+  final int movieId;
+  final TmdbMovieDto? initialMovie;
+
+  @override
+  State<MovieDetailLoader> createState() => _MovieDetailLoaderState();
+}
+
+class _MovieDetailLoaderState extends State<MovieDetailLoader> {
+  late final Future<TmdbMovieDto> _movieFuture;
+
+  @override
+  void initState() {
+    super.initState();
+    _movieFuture = widget.initialMovie != null
+        ? Future.value(widget.initialMovie!)
+        : context.read<TmdbMovieService>().fetchMovieDetail(widget.movieId);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<TmdbMovieDto>(
+      future: _movieFuture,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const Scaffold(
+            body: Center(child: CircularProgressIndicator()),
+          );
+        }
+        if (snapshot.hasError || snapshot.data == null) {
+          return const Scaffold(
+            body: Center(child: Text('?곹솕瑜?遺덈윭?ㅼ? 紐삵뻽?듬땲??')),
+          );
+        }
+        return ChangeNotifierProvider<MovieDetailViewModel>(
+          create: (context) => MovieDetailViewModel(
+            context.read<RatingApiService>(),
+            context.read<AuthViewModel>(),
+            snapshot.data!,
+            context.read<MyRatingsStorage>(),
+          )..loadSavedRating(),
+          child: const MovieDetailScreen(),
+        );
+      },
+    );
+  }
+}
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\screens\movie_detail_screen.dart ===
+import 'package:flutter/material.dart';
+import 'package:flutter_rating_bar/flutter_rating_bar.dart';
+import 'package:provider/provider.dart';
+
+import '../themes/app_colors.dart';
+import '../view_models/movie_detail_view_model.dart';
+import '../view_models/signup_view_model.dart';
+import '../widgets/movielog_button.dart';
+import '../widgets/rating_dialog.dart';
+import '../widgets/tmdb_poster_image.dart';
+
+class MovieDetailScreen extends StatefulWidget {
+  const MovieDetailScreen({super.key});
+
+  @override
+  State<MovieDetailScreen> createState() => _MovieDetailScreenState();
+}
+
+class _MovieDetailScreenState extends State<MovieDetailScreen> {
+  bool isFavorite = false;
+
+  void _toggleFavorite() {
+    setState(() {
+      isFavorite = !isFavorite;
+    });
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          isFavorite ? '利먭꺼李얘린??異붽??섏뿀?듬땲??' : '利먭꺼李얘린?먯꽌 ?쒓굅?섏뿀?듬땲??',
+        ),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  Future<void> _showCreateRatingDialog(BuildContext context) async {
+    final viewModel = context.read<MovieDetailViewModel>();
+    final messenger = ScaffoldMessenger.of(context);
+
+    final saved = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => RatingDialog(
+        onSubmit: (score, comment) async {
+          await viewModel.createRating(score: score, comment: comment);
+          if (viewModel.submitStatus != SubmitStatus.success) {
+            throw StateError(viewModel.submitMessage ?? '??μ뿉 ?ㅽ뙣?덉뒿?덈떎.');
+          }
+        },
+      ),
+    );
+
+    if (!mounted) return;
+    if (saved == true) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('?됱젏???깅줉?덉뒿?덈떎.')),
+      );
+    } else if (viewModel.submitMessage != null) {
+      messenger.showSnackBar(
+        SnackBar(content: Text(viewModel.submitMessage!)),
+      );
+    }
+  }
+
+  Future<void> _showEditSavedRatingDialog(BuildContext context) async {
+    final viewModel = context.read<MovieDetailViewModel>();
+    final current = viewModel.savedRating;
+    if (current == null) return;
+
+    final messenger = ScaffoldMessenger.of(context);
+    final saved = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => RatingDialog(
+        initialScore: current.score,
+        initialComment: current.comment,
+        onSubmit: (score, comment) => viewModel.updateSavedRating(
+          score: score,
+          comment: comment,
+        ),
+      ),
+    );
+
+    if (!mounted) return;
+    if (saved == true) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('?됱젏???섏젙?덉뒿?덈떎.')),
+      );
+    } else if (viewModel.submitMessage != null) {
+      messenger.showSnackBar(
+        SnackBar(content: Text(viewModel.submitMessage!)),
+      );
+    }
+  }
+
+  Future<void> _showDeleteSavedRatingDialog(BuildContext context) async {
+    final viewModel = context.read<MovieDetailViewModel>();
+    final messenger = ScaffoldMessenger.of(context);
+
+    final deleted = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _DeleteSessionRatingDialog(
+        onConfirm: () => viewModel.deleteSavedRating(),
+      ),
+    );
+
+    if (!mounted) return;
+    if (deleted == true) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('?됱젏????젣?덉뒿?덈떎.')),
+      );
+    } else if (viewModel.submitMessage != null) {
+      messenger.showSnackBar(
+        SnackBar(content: Text(viewModel.submitMessage!)),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final viewModel = context.watch<MovieDetailViewModel>();
+    final movie = viewModel.movie;
+    final savedRating = viewModel.savedRating;
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text(
+          'Cinema Archive',
+          style: TextStyle(
+            color: AppColors.violet,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        centerTitle: true,
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.share),
+            onPressed: () {},
+          ),
+        ],
+      ),
+      bottomNavigationBar: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: 16,
+            vertical: 12,
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: _toggleFavorite,
+                  icon: Icon(
+                    isFavorite ? Icons.bookmark : Icons.bookmark_border,
+                    color: AppColors.violet,
+                  ),
+                  label: const Text(
+                    '利먭꺼李얘린',
+                    style: TextStyle(
+                      color: AppColors.violet,
+                    ),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    side: const BorderSide(
+                      color: AppColors.violet,
+                    ),
+                    padding: const EdgeInsets.symmetric(
+                      vertical: 16,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(24),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: ElevatedButton.icon(
+                  onPressed: savedRating != null
+                      ? () => _showEditSavedRatingDialog(context)
+                      : () => _showCreateRatingDialog(context),
+                  icon: const Icon(
+                    Icons.rate_review_outlined,
+                    color: Colors.white,
+                  ),
+                  label: Text(
+                    savedRating != null ? '?됱젏 ?섏젙' : '?됱젏 ?④린湲?,
+                    style: const TextStyle(
+                      color: Colors.white,
+                    ),
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.violet,
+                    padding: const EdgeInsets.symmetric(
+                      vertical: 16,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(24),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      body: SingleChildScrollView(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+              width: double.infinity,
+              height: 480,
+              child: TmdbPosterImage(
+                posterPath: movie.posterPath,
+                width: double.infinity,
+                height: 480,
+                fit: BoxFit.cover,
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    movie.title,
+                    style: const TextStyle(
+                      fontSize: 24,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    '${movie.releaseDate} 쨌 ?됱젏 ?됯퇏: ${movie.voteAverage}',
+                    style: const TextStyle(
+                      color: AppColors.gray,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      RatingBarIndicator(
+                        rating: movie.voteAverage / 2,
+                        itemBuilder: (context, index) => const Icon(
+                          Icons.star,
+                          color: AppColors.violet,
+                        ),
+                        itemCount: 5,
+                        itemSize: 20,
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        '${movie.voteAverage}',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 16,
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (savedRating != null) ...[
+                    const SizedBox(height: 20),
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(
+                                  '???됱젏: ${savedRating.score}??,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 16,
+                                  ),
+                                ),
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    IconButton(
+                                      icon: const Icon(Icons.edit_outlined),
+                                      tooltip: '?섏젙',
+                                      onPressed: () =>
+                                          _showEditSavedRatingDialog(context),
+                                    ),
+                                    IconButton(
+                                      icon: const Icon(
+                                        Icons.delete_outline,
+                                        color: Colors.red,
+                                      ),
+                                      tooltip: '??젣',
+                                      onPressed: () =>
+                                          _showDeleteSavedRatingDialog(context),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                            if (savedRating.comment != null &&
+                                savedRating.comment!.isNotEmpty) ...[
+                              const SizedBox(height: 6),
+                              Text(savedRating.comment!),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 24),
+                  const Text(
+                    '?쒕냹?쒖뒪',
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    movie.overview,
+                    style: const TextStyle(height: 1.6),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _DeleteSessionRatingDialog extends StatefulWidget {
+  const _DeleteSessionRatingDialog({required this.onConfirm});
+
+  final Future<void> Function() onConfirm;
+
+  @override
+  State<_DeleteSessionRatingDialog> createState() =>
+      _DeleteSessionRatingDialogState();
+}
+
+class _DeleteSessionRatingDialogState
+    extends State<_DeleteSessionRatingDialog> {
+  bool _isDeleting = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return PopScope(
+      canPop: !_isDeleting,
+      child: AlertDialog(
+        title: const Text('?됱젏????젣?좉퉴??'),
+        content: const Text('??젣???됱젏? 蹂듦뎄?????놁뒿?덈떎.'),
+        actions: [
+          MovieLogButton(
+            label: '痍⑥냼',
+            onPressed:
+                _isDeleting ? null : () => Navigator.pop(context, false),
+          ),
+          MovieLogButton(
+            label: '??젣',
+            isLoading: _isDeleting,
+            onPressed: _isDeleting ? null : _onConfirm,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _onConfirm() async {
+    setState(() => _isDeleting = true);
+    try {
+      await widget.onConfirm();
+      if (!mounted) return;
+      Navigator.pop(context, true);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _isDeleting = false);
+      Navigator.pop(context, false);
+    }
+  }
+}
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\screens\movie_list_screen.dart ===
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../data/models/tmdb_movie_dto.dart';
+
+import '../themes/app_colors.dart';
+
+import '../view_models/movie_list_view_model.dart';
+
+import '../widgets/movie_card.dart';
+import '../widgets/movie_list_empty.dart';
+import '../widgets/movie_list_error.dart';
+import '../widgets/movie_list_loading.dart';
+
+class MovieListScreen extends StatelessWidget {
+  const MovieListScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text(
+          '?곹솕',
+          style: TextStyle(
+            color: AppColors.violet,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        centerTitle: false,
+        actions: [
+          IconButton(
+            icon: const Icon(
+              Icons.search,
+              color: AppColors.violet,
+            ),
+            onPressed: () {},
+          ),
+        ],
+      ),
+      body: Consumer<MovieListViewModel>(
+        builder: (context, viewModel, child) {
+          return Column(
+            children: [
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 8,
+                ),
+                child: Row(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: ChoiceChip(
+                        label: const Text('?꾩껜'),
+                        selected:
+                            viewModel.selectedGenreId == null,
+                        showCheckmark: false,
+                        backgroundColor:
+                            AppColors.violet.withOpacity(0.1),
+                        selectedColor: AppColors.violet,
+                        side: BorderSide.none,
+                        shape: const StadiumBorder(),
+                        labelStyle: TextStyle(
+                          color:
+                              viewModel.selectedGenreId == null
+                                  ? Colors.white
+                                  : AppColors.gray,
+                        ),
+                        onSelected: (_) {
+                          viewModel.changeGenre(null);
+                        },
+                      ),
+                    ),
+
+                    ...viewModel.genres.map(
+                      (genre) => Padding(
+                        padding:
+                            const EdgeInsets.only(right: 8),
+                        child: ChoiceChip(
+                          label: Text(genre.name),
+                          selected:
+                              viewModel.selectedGenreId ==
+                              genre.id,
+                          showCheckmark: false,
+                          backgroundColor:
+                              AppColors.violet
+                                  .withOpacity(0.1),
+                          selectedColor:
+                              AppColors.violet,
+                          side: BorderSide.none,
+                          shape: const StadiumBorder(),
+                          labelStyle: TextStyle(
+                            color:
+                                viewModel
+                                            .selectedGenreId ==
+                                        genre.id
+                                    ? Colors.white
+                                    : AppColors.gray,
+                          ),
+                          onSelected: (_) {
+                            viewModel.changeGenre(
+                              genre.id,
+                            );
+                          },
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
+              Expanded(
+                child: switch (viewModel.status) {
+                  MovieListLoadStatus.idle ||
+                  MovieListLoadStatus.loading =>
+                    const MovieListLoading(),
+
+                  MovieListLoadStatus.error =>
+                    MovieListError(
+                      onRetry: () {
+                        viewModel.loadInitial();
+                      },
+                    ),
+
+                  MovieListLoadStatus.empty =>
+                    const MovieListEmpty(),
+
+                  MovieListLoadStatus.success =>
+                    GridView.builder(
+                      padding: const EdgeInsets.all(16),
+                      gridDelegate:
+                          const SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: 2,
+                        crossAxisSpacing: 16,
+                        mainAxisSpacing: 24,
+                        childAspectRatio: 0.65,
+                      ),
+                      itemCount:
+                          viewModel.movies.length,
+                      itemBuilder: (context, index) {
+                        final dto =
+                            viewModel.movies[index];
+
+                        final movie =
+                            dto.toDomain();
+
+                        return MovieCard(
+                          movie: movie,
+                        );
+                      },
+                    ),
+                },
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\screens\my_ratings_screen.dart ===
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import '../data/models/rating_dto.dart';
+import '../themes/app_text_styles.dart';
+import '../view_models/my_ratings_view_model.dart';
+import '../widgets/movielog_button.dart';
+import '../widgets/rating_dialog.dart';
+
+class MyRatingsScreen extends StatelessWidget {
+  const MyRatingsScreen({super.key});
+
+  Future<void> onDeletePressed(BuildContext context, RatingDto rating) async {
+    final viewModel = context.read<MyRatingsViewModel>();
+    final messenger = ScaffoldMessenger.of(context);
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _DeleteRatingDialog(
+        onConfirm: () => viewModel.deleteRating(rating.ratingId),
+      ),
+    );
+    if (confirmed == true && context.mounted) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('?됱젏????젣?덉뒿?덈떎.')),
+      );
+    } else if (viewModel.message != null && context.mounted) {
+      messenger.showSnackBar(
+        SnackBar(content: Text(viewModel.message!)),
+      );
+    }
+  }
+
+  Future<void> onEditPressed(BuildContext context, RatingDto rating) async {
+    final viewModel = context.read<MyRatingsViewModel>();
+    final messenger = ScaffoldMessenger.of(context);
+
+    final saved = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => RatingDialog(
+        initialScore: rating.score,
+        initialComment: rating.comment,
+        onSubmit: (score, comment) => viewModel.updateRating(
+          ratingId: rating.ratingId,
+          score: score,
+          comment: comment,
+        ),
+      ),
+    );
+
+    if (!context.mounted) return;
+    if (saved == true) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('?됱젏???섏젙?덉뒿?덈떎.')),
+      );
+    } else if (viewModel.message != null) {
+      messenger.showSnackBar(
+        SnackBar(content: Text(viewModel.message!)),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('?닿? ?깅줉???됱젏'),
+        centerTitle: true,
+      ),
+      body: Consumer<MyRatingsViewModel>(
+        builder: (context, viewModel, child) {
+          switch (viewModel.status) {
+            case MyRatingsLoadStatus.idle:
+            case MyRatingsLoadStatus.loading:
+              return const Center(
+                child: CircularProgressIndicator(),
+              );
+
+            case MyRatingsLoadStatus.error:
+              return Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24.0),
+                  child: Text(
+                    viewModel.message ?? '?됱젏??遺덈윭?ㅼ? 紐삵뻽?듬땲??',
+                    textAlign: TextAlign.center,
+                    style: AppTextStyles.bodyMedium,
+                  ),
+                ),
+              );
+
+            case MyRatingsLoadStatus.empty:
+              return const Center(
+                child: Text(
+                  '?깅줉???됱젏???놁뒿?덈떎.',
+                  style: AppTextStyles.bodyMedium,
+                ),
+              );
+
+            case MyRatingsLoadStatus.success:
+              return ListView.builder(
+                padding: const EdgeInsets.all(16),
+                itemCount: viewModel.ratings.length,
+                itemBuilder: (context, index) {
+                  final entry = viewModel.ratings[index];
+                  final rating = entry.rating;
+                  final movie = entry.movie;
+                  final title = movie?.title ?? '?곹솕 #${rating.movieId}';
+
+                  return Card(
+                    margin: const EdgeInsets.only(bottom: 16),
+                    child: Padding(
+                      padding: const EdgeInsets.all(16.0),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  title,
+                                  style: AppTextStyles.bodyMedium.copyWith(
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ),
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  IconButton(
+                                    icon: const Icon(
+                                      Icons.edit_outlined,
+                                      size: 20,
+                                    ),
+                                    onPressed: () =>
+                                        onEditPressed(context, rating),
+                                    tooltip: '?섏젙',
+                                  ),
+                                  IconButton(
+                                    icon: const Icon(
+                                      Icons.delete_outline,
+                                      size: 20,
+                                      color: Colors.red,
+                                    ),
+                                    onPressed: () =>
+                                        onDeletePressed(context, rating),
+                                    tooltip: '??젣',
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Text('?됱젏: ${rating.score}??),
+                          if (rating.comment != null &&
+                              rating.comment!.isNotEmpty) ...[
+                            const SizedBox(height: 4),
+                            Text('?꾧린: ${rating.comment}'),
+                          ],
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              );
+          }
+        },
+      ),
+    );
+  }
+}
+
+class _DeleteRatingDialog extends StatefulWidget {
+  const _DeleteRatingDialog({required this.onConfirm});
+
+  final Future<void> Function() onConfirm;
+
+  @override
+  State<_DeleteRatingDialog> createState() => _DeleteRatingDialogState();
+}
+
+class _DeleteRatingDialogState extends State<_DeleteRatingDialog> {
+  bool _isDeleting = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return PopScope(
+      canPop: !_isDeleting,
+      child: AlertDialog(
+        title: const Text('?됱젏????젣?좉퉴??'),
+        content: const Text('??젣???됱젏? 蹂듦뎄?????놁뒿?덈떎.'),
+        actions: [
+          MovieLogButton(
+            label: '痍⑥냼',
+            onPressed:
+                _isDeleting ? null : () => Navigator.pop(context, false),
+          ),
+          MovieLogButton(
+            label: '??젣',
+            isLoading: _isDeleting,
+            onPressed: _isDeleting ? null : _onConfirm,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _onConfirm() async {
+    setState(() => _isDeleting = true);
+    try {
+      await widget.onConfirm();
+      if (!mounted) return;
+      Navigator.pop(context, true);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _isDeleting = false);
+      Navigator.pop(context, false);
+    }
+  }
+}
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\screens\profile_screen.dart ===
+import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
+import 'package:provider/provider.dart';
+
+import '../themes/app_colors.dart';
+import '../themes/app_text_styles.dart';
+import '../view_models/auth_view_model.dart';
+import '../widgets/common_app_bar.dart';
+import '../widgets/movielog_button.dart';
+import '../widgets/stat_item.dart';
+
+class ProfileScreen extends StatelessWidget {
+  const ProfileScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final auth = context.watch<AuthViewModel>();
+    final member = auth.member;
+
+    final stats = [
+      {'label': '蹂??곹솕', 'value': '342'},
+      {'label': '?됱젏', 'value': '4.2'},
+      {'label': '利먭꺼李얘린', 'value': '58'},
+    ];
+    final genres = ['?쒕씪留?, 'SF', '?좊땲硫붿씠??];
+
+    return Scaffold(
+      appBar: CommonAppBar(
+        title: '???꾨줈??,
+        centerTitle: false,
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.logout),
+            tooltip: '濡쒓렇?꾩썐',
+            onPressed: auth.storageCleanupInProgress
+                ? null
+                : () => context.read<AuthViewModel>().logout(),
+          ),
+        ],
+      ),
+      body: SafeArea(
+        minimum: const EdgeInsets.symmetric(horizontal: 16),
+        child: auth.memberStatus == MemberLoadStatus.loading && member == null
+            ? const Center(child: CircularProgressIndicator())
+            : auth.memberStatus == MemberLoadStatus.error && member == null
+                ? Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(auth.message ?? '???뺣낫瑜?遺덈윭?ㅼ? 紐삵뻽?댁슂.'),
+                        const SizedBox(height: 12),
+                        MovieLogButton(
+                          label: '?ㅼ떆 ?쒕룄',
+                          onPressed: () =>
+                              context.read<AuthViewModel>().loadMember(force: true),
+                        ),
+                      ],
+                    ),
+                  )
+                : SingleChildScrollView(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const SizedBox(height: 24),
+                        const Center(
+                          child: CircleAvatar(
+                            radius: 52,
+                            backgroundColor: AppColors.gray,
+                            backgroundImage: AssetImage(
+                              'assets/images/profile_movielog.jpg',
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        Center(
+                          child: Column(
+                            children: [
+                              Text(
+                                member?.nickname ?? '臾대퉬?щ쾭',
+                                style: AppTextStyles.titleLarge,
+                              ),
+                              if (member?.email != null) ...[
+                                const SizedBox(height: 4),
+                                Text(
+                                  member!.email,
+                                  style: AppTextStyles.bodySmall,
+                                ),
+                              ],
+                              const SizedBox(height: 8),
+                              const Text(
+                                '留ㅼ＜ 二쇰쭚 ?곹솕愿?쇰줈 異쒓렐?섎뒗 ?꾨줈 愿媛? 醫뗭?\n?곹솕瑜?蹂닿퀬 湲곕줉?섎뒗 寃껋쓣 醫뗭븘?⑸땲??',
+                                textAlign: TextAlign.center,
+                                style: AppTextStyles.bodyMedium,
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 24),
+                        Center(
+                          child: ElevatedButton(
+                            onPressed: member == null
+                                ? null
+                                : () => context.push('/my/profile/edit'),
+                            style: ElevatedButton.styleFrom(
+                              foregroundColor: AppColors.violet,
+                              backgroundColor: AppColors.warmWhite,
+                              elevation: 0,
+                              side: const BorderSide(color: AppColors.violet),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 32,
+                                vertical: 12,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                            ),
+                            child: const Text(
+                              '?꾨줈???섏젙',
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 32),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: stats.map((stat) {
+                            return Expanded(
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 4.0,
+                                ),
+                                child: StatItem(
+                                  label: stat['label']!,
+                                  value: stat['value']!,
+                                ),
+                              ),
+                            );
+                          }).toList(),
+                        ),
+                        const SizedBox(height: 24),
+                        InkWell(
+                          onTap: () => context.push('/my/ratings'),
+                          borderRadius: BorderRadius.circular(16),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 20,
+                              vertical: 18,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.transparent,
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(
+                                color: AppColors.violet.withOpacity(0.3),
+                                width: 1,
+                              ),
+                            ),
+                            child: const Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(
+                                  '?닿? ?깅줉???됱젏',
+                                  style: TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                                Icon(
+                                  Icons.chevron_right,
+                                  color: AppColors.violet,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 32),
+                        const Text(
+                          '?좏샇?섎뒗 ?λⅤ',
+                          style: AppTextStyles.titleMediumB,
+                        ),
+                        const SizedBox(height: 12),
+                        Row(
+                          children: genres.map((genre) {
+                            return Padding(
+                              padding: const EdgeInsets.only(right: 8.0),
+                              child: Chip(
+                                label: Text(
+                                  genre,
+                                  style: AppTextStyles.bodySmall.copyWith(
+                                    color: AppColors.violet,
+                                  ),
+                                ),
+                                backgroundColor: Theme.of(context)
+                                    .colorScheme
+                                    .primary
+                                    .withOpacity(0.2),
+                                side: BorderSide(
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .primary
+                                      .withOpacity(0.3),
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(20),
+                                ),
+                              ),
+                            );
+                          }).toList(),
+                        ),
+                        const SizedBox(height: 32),
+                      ],
+                    ),
+                  ),
+      ),
+    );
+  }
+}
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\screens\register_screen.dart ===
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import 'package:go_router/go_router.dart';
+import '../themes/app_colors.dart';
+import '../themes/app_text_styles.dart';
+import '../widgets/common_app_bar.dart';
+import '../widgets/terms_agreement.dart';
+import '../widgets/register_submit_button.dart';
+import '../widgets/movielog_button.dart';
+import '../data/services/sign_up_service.dart';
+import '../view_models/signup_view_model.dart';
+import '../view_models/learning_member_session.dart'; // 7二쇱감 ?숈뒿???몄뀡 ?꾪룷??
+import '../data/models/create_member_request.dart';
+
+class SignUpScreen extends StatelessWidget {
+  const SignUpScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return ChangeNotifierProvider(
+      create: (context) => SignUpViewModel(context.read<SignUpService>()),
+      child: const _SignUpScreenView(),
+    );
+  }
+}
+
+class _SignUpScreenView extends StatefulWidget {
+  const _SignUpScreenView();
+
+  @override
+  State<_SignUpScreenView> createState() => _SignUpScreenViewState();
+}
+
+class _SignUpScreenViewState extends State<_SignUpScreenView> {
+  final _formKey = GlobalKey<FormState>();
+
+  final _nicknameController = TextEditingController();
+  final _emailController = TextEditingController();
+  final _passwordController = TextEditingController();
+
+  final _emailFocusNode = FocusNode();
+  final _passwordFocusNode = FocusNode();
+
+  bool _agreedToTerms = false;
+
+  @override
+  void dispose() {
+    _nicknameController.dispose();
+    _emailController.dispose();
+    _passwordController.dispose();
+    _emailFocusNode.dispose();
+    _passwordFocusNode.dispose();
+    super.dispose();
+  }
+
+  // 7二쇱감 ?쒕쾭 ?듭떊 ?뚯썝媛???쒖텧 硫붿꽌??
+  Future<void> _onSubmitPressed(BuildContext context) async {
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+    
+    final viewModel = context.read<SignUpViewModel>();
+    
+    // ?뮕 鍮꾨룞湲??묒뾽 ??Context ?ㅼ퐫???ㅻ쪟 諛⑹?瑜??꾪빐 ?몄뀡??誘몃━ ?덉쟾?섍쾶 媛?몄샃?덈떎.
+    final session = Provider.of<LearningMemberSession>(context, listen: false);
+    
+    // ?쒕쾭濡??뚯썝媛???붿껌 ?꾩넚
+    await viewModel.submit(CreateMemberRequest(
+      email: _emailController.text.trim(),
+      password: _passwordController.text,
+      nickname: _nicknameController.text.trim(),
+    ));
+
+    if (!context.mounted) return;
+
+    // 媛???깃났 ???몄뀡??memberId ??????곹솕 紐⑸줉 ?붾㈃?쇰줈 ?대룞
+    if (viewModel.submitStatus == SubmitStatus.success &&
+        viewModel.createdMemberId != null) {
+      session.setMemberId(viewModel.createdMemberId!);
+      context.go('/movies');
+      return;
+    }
+
+    // ?쒕쾭 ?먮윭 硫붿떆吏媛 ?ㅻ궢諛붿슜?쇰줈 議댁옱??寃쎌슦 異쒕젰
+    if (viewModel.snackbarMessage != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(viewModel.snackbarMessage!)),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final viewModel = context.watch<SignUpViewModel>();
+
+    bool canSubmit = _emailController.text.contains('@') &&
+        _passwordController.text.length >= 8 &&
+        _agreedToTerms &&
+        viewModel.nicknameCheckStatus == CheckStatus.available &&
+        viewModel.submitStatus != SubmitStatus.submitting;
+
+    return PopScope(
+      canPop: viewModel.submitStatus != SubmitStatus.submitting,
+      child: Scaffold(
+        appBar: const CommonAppBar(title: '?뚯썝媛??, centerTitle: true),
+        body: SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            child: Form(
+              key: _formKey,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text(
+                    '?섏쁺?⑸땲??\n媛꾨떒???뺣낫留??낅젰?섍퀬 ?쒖옉?대낫?몄슂.',
+                    textAlign: TextAlign.center,
+                    style: AppTextStyles.bodyMedium,
+                  ),
+                  const SizedBox(height: 32),
+                  
+                  // ?됰꽕???낅젰 諛?以묐났 ?뺤씤 ?뱀뀡
+                  Consumer<SignUpViewModel>(
+                    builder: (context, vm, child) {
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: TextFormField(
+                                  controller: _nicknameController,
+                                  decoration: InputDecoration(
+                                    labelText: '?됰꽕??,
+                                    errorText: vm.nicknameErrorText,
+                                  ),
+                                  validator: (value) {
+                                    final nickname = value?.trim() ?? '';
+                                    if (nickname.isEmpty) return '?됰꽕?꾩쓣 ?낅젰??二쇱꽭??';
+                                    if (nickname.length < 2) return '?됰꽕?꾩? ??湲???댁긽 ?낅젰??二쇱꽭??';
+                                    return null;
+                                  },
+                                  onChanged: vm.onNicknameChanged,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              MovieLogButton(
+                                label: '以묐났 ?뺤씤',
+                                isLoading: vm.nicknameCheckStatus == CheckStatus.checking,
+                                onPressed: vm.canCheckNickname
+                                    ? () => vm.checkNickname(_nicknameController.text)
+                                    : null,
+                              ),
+                            ],
+                          ),
+                          if (vm.nicknameCheckStatus == CheckStatus.available)
+                            const Padding(
+                              padding: EdgeInsets.only(top: 8.0),
+                              child: Text('?ъ슜?????덈뒗 ?됰꽕?꾩엯?덈떎.', style: AppTextStyles.bodySmall),
+                            ),
+                        ],
+                      );
+                    },
+                  ),
+
+                  const SizedBox(height: 20),
+
+                  // ?대찓???낅젰 諛?以묐났 ?뺤씤 ?뱀뀡
+                  Consumer<SignUpViewModel>(
+                    builder: (context, vm, child) {
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: TextFormField(
+                                  controller: _emailController,
+                                  focusNode: _emailFocusNode,
+                                  keyboardType: TextInputType.emailAddress,
+                                  decoration: InputDecoration(
+                                    labelText: '?대찓??,
+                                    errorText: vm.emailErrorText,
+                                  ),
+                                  validator: (value) {
+                                    final email = value?.trim() ?? '';
+                                    if (email.isEmpty) return '?대찓?쇱쓣 ?낅젰??二쇱꽭??';
+                                    if (!email.contains('@')) return '?щ컮瑜??대찓???뺤떇???꾨떃?덈떎.';
+                                    return null;
+                                  },
+                                  onChanged: vm.onEmailChanged,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              MovieLogButton(
+                                label: '以묐났 ?뺤씤',
+                                isLoading: vm.emailCheckStatus == CheckStatus.checking,
+                                onPressed: vm.canCheckEmail
+                                    ? () => vm.checkEmail(_emailController.text)
+                                    : null,
+                              ),
+                            ],
+                          ),
+                          if (vm.emailCheckStatus == CheckStatus.available)
+                            const Padding(
+                              padding: EdgeInsets.only(top: 8.0),
+                              child: Text('?ъ슜?????덈뒗 ?대찓?쇱엯?덈떎.', style: AppTextStyles.bodySmall),
+                            ),
+                        ],
+                      );
+                    },
+                  ),
+
+                  const SizedBox(height: 20),
+
+                  // 鍮꾨?踰덊샇 ?낅젰 ?꾨뱶
+                  Consumer<SignUpViewModel>(
+                    builder: (context, vm, child) {
+                      return TextFormField(
+                        controller: _passwordController,
+                        focusNode: _passwordFocusNode,
+                        obscureText: true,
+                        decoration: InputDecoration(
+                          labelText: '鍮꾨?踰덊샇 (8???댁긽)',
+                          errorText: vm.passwordErrorText,
+                        ),
+                        validator: (value) {
+                          if (value == null || value.length < 8) {
+                            return '鍮꾨?踰덊샇??8???댁긽 ?낅젰??二쇱꽭??';
+                          }
+                          return null;
+                        },
+                        onChanged: (_) {
+                          vm.onPasswordChanged();
+                          setState(() {});
+                        },
+                      );
+                    },
+                  ),
+                  
+                  const SizedBox(height: 40),
+                  TermsAgreementSection(
+                    isAgreed: _agreedToTerms,
+                    onChanged: (val) => setState(() => _agreedToTerms = val ?? false),
+                  ),
+                  const SizedBox(height: 16),
+                  
+                  // ?뚯썝媛???쒖텧 踰꾪듉
+                  Consumer<SignUpViewModel>(
+                    builder: (context, vm, child) {
+                      return SignupSubmitButton(
+                        canSubmit: canSubmit && vm.submitStatus != SubmitStatus.submitting,
+                        onPressed: () => _onSubmitPressed(context),
+                      );
+                    },
+                  ),
+                  
+                  const SizedBox(height: 24),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Text('?대? 怨꾩젙???덈굹?? ', style: AppTextStyles.bodyMedium),
+                      Text(
+                        '濡쒓렇??,
+                        style: AppTextStyles.bodyMedium.copyWith(
+                          color: AppColors.violet,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\screens\splash_screen.dart ===
+import 'package:flutter/material.dart';
+import 'package:flutter_svg/flutter_svg.dart';
+import '../widgets/movielog_button.dart';
+
+class SplashScreen extends StatelessWidget {
+  const SplashScreen({super.key, this.message, this.onRetry});
+
+  final String? message;
+  final VoidCallback? onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    return Scaffold(
+      body: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(32),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Column(
+                children: [
+                  const SizedBox(height: 32),
+                  const Text('FLUTTER 8二쇱감'),
+                  const SizedBox(height: 64),
+                  SvgPicture.asset(
+                    'assets/logos/movielog_logo.svg',
+                    width: 84,
+                    height: 84,
+                  ),
+                  const SizedBox(height: 32),
+                  Text(
+                    '?곹솕???쒓컙??n湲곕줉?섏꽭??,
+                    textAlign: TextAlign.center,
+                    style: textTheme.headlineSmall?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  const Text(
+                    '蹂닿퀬 ?띠? ?곹솕遺???섎쭔???됱젏源뚯?\n?쒓납?먯꽌 愿由ы빐??,
+                    textAlign: TextAlign.center,
+                  ),
+                ],
+              ),
+              if (onRetry == null)
+                const CircularProgressIndicator()
+              else
+                Column(
+                  children: [
+                    Text(message ?? '濡쒓렇???곹깭瑜??뺤씤?섏? 紐삵뻽?댁슂.'),
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      width: double.infinity,
+                      child: MovieLogButton(
+                        label: '?ㅼ떆 ?쒕룄',
+                        onPressed: onRetry,
+                      ),
+                    ),
+                  ],
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\screens\start_screen.dart ===
+import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
+import 'package:flutter_svg/flutter_svg.dart';
+
+class StartScreen extends StatelessWidget {
+  const StartScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    return Scaffold(
+      body: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(32),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Column(
+                children: [
+                  const SizedBox(height: 32),
+                  SvgPicture.asset(
+                    'assets/logos/movielog_logo.svg',
+                    width: 72,
+                    height: 72,
+                    semanticsLabel: 'MovieLog 濡쒓퀬',
+                  ),
+                  const SizedBox(height: 32),
+                  Text(
+                    '?곹솕???쒓컙??n湲곕줉?섏꽭??,
+                    textAlign: TextAlign.center,
+                    style: textTheme.headlineSmall?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  const Text(
+                    '蹂닿퀬 ?띠? ?곹솕遺???섎쭔???됱젏源뚯?\n?쒓납?먯꽌 愿由ы빐??,
+                    textAlign: TextAlign.center,
+                  ),
+                ],
+              ),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  onPressed: () {
+                    context.go('/register');
+                  },
+                  style: ElevatedButton.styleFrom(
+                    minimumSize: const Size(0, 48),
+                    backgroundColor: colors.primary,
+                    foregroundColor: colors.onPrimary,
+                  ),
+                  child: const Text('?쒖옉?섍린'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\themes\app_colors.dart ===
+import 'package:flutter/material.dart';
+
+abstract final class AppColors {
+  static const violet = Color(0xFF6750A4);
+  static const warmWhite = Color(0xFFFAF9F5);
+  static const white = Color(0xFFFFFFFF);
+  static const black = Color(0xFF1C1B1F);
+  static const gray = Color(0xFF79747E);
+}
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\themes\app_text_styles.dart ===
+import 'package:flutter/material.dart';
+import 'app_colors.dart';
+
+abstract final class AppTextStyles {
+  static const titleLarge = TextStyle(fontSize: 24, fontWeight: FontWeight.w700, color: AppColors.black);
+  static const titleMediumB = TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: AppColors.black);
+  static const titleMediumW = TextStyle(fontSize: 18, fontWeight: FontWeight.w600, color: AppColors.white);
+  static const bodyMedium = TextStyle(fontSize: 16, fontWeight: FontWeight.w400, color: AppColors.black, height: 1.5);
+  static const bodySmall = TextStyle(fontSize: 14, fontWeight: FontWeight.w400, color: AppColors.gray);
+}
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\themes\app_theme.dart ===
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'app_colors.dart';
+
+abstract final class AppTheme {
+  static final ThemeData light = ThemeData(
+    useMaterial3: true,
+    fontFamily: 'Manrope',
+    scaffoldBackgroundColor: AppColors.warmWhite,
+    colorScheme: const ColorScheme.light(
+      primary: AppColors.violet,
+      surface: AppColors.warmWhite,
+      onPrimary: AppColors.white,
+    ),
+    appBarTheme: const AppBarTheme(
+      backgroundColor: AppColors.warmWhite,
+      foregroundColor: AppColors.black,
+      centerTitle: true,
+      elevation: 0,
+      scrolledUnderElevation: 0,
+      shadowColor: Colors.transparent,
+      surfaceTintColor: Colors.transparent,
+      systemOverlayStyle: SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: Brightness.dark,
+        statusBarBrightness: Brightness.light,
+        systemNavigationBarColor: AppColors.warmWhite,
+        systemNavigationBarIconBrightness: Brightness.dark,
+      ),
+    ),
+  );
+}
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\view_models\auth_view_model.dart ===
+import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
+
+import '../core/network/api_error.dart';
+import '../core/storage/token_storage.dart';
+import '../data/models/login_models.dart';
+import '../data/models/member_info.dart';
+import '../data/services/auth_api_service.dart';
+import '../data/services/member_api_service.dart';
+import '../core/storage/my_ratings_storage.dart';
+
+enum AuthStatus {
+  initializing,
+  signedOut,
+  authenticating,
+  signedIn,
+  retryRequired,
+}
+
+enum MemberLoadStatus { idle, loading, success, error }
+
+class AuthViewModel extends ChangeNotifier {
+  AuthViewModel(
+    this._authApi,
+    this._memberApi,
+    this._storage, [
+    MyRatingsStorage? ratingsStorage,
+  ]) : _ratingsStorage = ratingsStorage;
+
+  final AuthApiService _authApi;
+  final MemberApiService _memberApi;
+  final TokenStorage _storage;
+  final MyRatingsStorage? _ratingsStorage;
+
+  AuthStatus status = AuthStatus.initializing;
+  MemberLoadStatus memberStatus = MemberLoadStatus.idle;
+  MemberInfo? member;
+  String? message;
+  int _sessionVersion = 0;
+  int get sessionVersion => _sessionVersion;
+  bool sessionExpired = false;
+  bool storageCleanupInProgress = false;
+  bool _disposed = false;
+  Future<void>? _tokenWrite;
+
+  bool _isCurrent(int version) => !_disposed && version == _sessionVersion;
+
+  void _notify() {
+    if (!_disposed) notifyListeners();
+  }
+
+  void consumeSessionExpired() {
+    sessionExpired = false;
+  }
+
+  void updateMember(MemberInfo updated) {
+    if (_disposed || status != AuthStatus.signedIn) return;
+    member = updated;
+    memberStatus = MemberLoadStatus.success;
+    _notify();
+  }
+
+  Future<void> expireSession() => _clearCurrentSession(expired: true);
+
+  Future<void> logout() => _clearCurrentSession(expired: false);
+
+  Future<void> restoreSession() async {
+    if (storageCleanupInProgress || _disposed) return;
+    final version = ++_sessionVersion;
+    status = AuthStatus.initializing;
+    message = null;
+    member = null;
+    memberStatus = MemberLoadStatus.idle;
+    _notify();
+
+    try {
+      final token = await _storage.readAccessToken();
+      if (!_isCurrent(version)) return;
+      if (token == null || token.isEmpty) {
+        status = AuthStatus.signedOut;
+      } else {
+        final verifiedMember = await _memberApi.fetchMe();
+        if (!_isCurrent(version)) return;
+        member = verifiedMember;
+        memberStatus = MemberLoadStatus.success;
+        status = AuthStatus.signedIn;
+      }
+    } on DioException catch (error) {
+      if (!_isCurrent(version)) return;
+      final code = apiErrorCode(error);
+      if (code == 'AUTH401_2' || code == 'AUTH401_3' || code == 'AUTH401_4') {
+        await _clearCurrentSession(expired: true);
+        return;
+      }
+      status = AuthStatus.retryRequired;
+      message = '濡쒓렇???곹깭瑜??뺤씤?섏? 紐삵뻽?댁슂. ?ㅼ떆 ?쒕룄??二쇱꽭??';
+    } catch (_) {
+      if (!_isCurrent(version)) return;
+      status = AuthStatus.retryRequired;
+      message = '?몄쬆 ??μ냼瑜??쎌? 紐삵뻽?댁슂. ?ㅼ떆 ?쒕룄??二쇱꽭??';
+    }
+    if (_isCurrent(version)) _notify();
+  }
+
+  Future<void> login(String email, String password) async {
+    if (_disposed ||
+        storageCleanupInProgress ||
+        status == AuthStatus.authenticating) {
+      return;
+    }
+    status = AuthStatus.authenticating;
+    member = null;
+    memberStatus = MemberLoadStatus.idle;
+    sessionExpired = false;
+    message = null;
+    final version = ++_sessionVersion;
+    _notify();
+
+    try {
+      final result = await _authApi.login(
+        LoginRequest(email: email, password: password),
+      );
+      if (!_isCurrent(version)) return;
+      final writing = _storage.saveAccessToken(result.accessToken);
+      _tokenWrite = writing;
+      try {
+        await writing;
+      } finally {
+        if (identical(_tokenWrite, writing)) _tokenWrite = null;
+      }
+      if (!_isCurrent(version)) return;
+      status = AuthStatus.signedIn;
+    } on DioException catch (error) {
+      if (!_isCurrent(version)) return;
+      status = AuthStatus.signedOut;
+      message = apiErrorCode(error) == 'AUTH401_1'
+          ? '?대찓???먮뒗 鍮꾨?踰덊샇瑜??뺤씤??二쇱꽭??'
+          : '濡쒓렇???붿껌???ㅽ뙣?덉뼱?? ?좎떆 ???ㅼ떆 ?쒕룄??二쇱꽭??';
+    } catch (_) {
+      if (!_isCurrent(version)) return;
+      status = AuthStatus.signedOut;
+      message = '濡쒓렇???뺣낫瑜??덉쟾?섍쾶 ??ν븯吏 紐삵뻽?댁슂.';
+    }
+    _notify();
+  }
+
+  Future<void> loadMember({bool force = false}) async {
+    if (status != AuthStatus.signedIn) return;
+    if (memberStatus == MemberLoadStatus.loading) return;
+    if (member != null && !force) return;
+
+    final version = _sessionVersion;
+    memberStatus = MemberLoadStatus.loading;
+    _notify();
+
+    try {
+      final me = await _memberApi.fetchMe();
+      if (!_isCurrent(version)) return;
+      member = me;
+      memberStatus = MemberLoadStatus.success;
+    } on DioException catch (error) {
+      if (!_isCurrent(version)) return;
+      final code = apiErrorCode(error);
+      if (code == 'AUTH401_2' || code == 'AUTH401_3' || code == 'AUTH401_4') {
+        await _clearCurrentSession(expired: true);
+        return;
+      }
+      memberStatus = MemberLoadStatus.error;
+      message = '???뺣낫瑜?遺덈윭?ㅼ? 紐삵뻽?댁슂.';
+    }
+    _notify();
+  }
+
+  Future<void> _clearCurrentSession({bool expired = true}) async {
+    if (_disposed || storageCleanupInProgress) return;
+    final version = ++_sessionVersion;
+    storageCleanupInProgress = true;
+    member = null;
+    memberStatus = MemberLoadStatus.idle;
+    sessionExpired = expired;
+    status = AuthStatus.signedOut;
+    message = null;
+    _notify();
+
+    try {
+      try {
+        await _tokenWrite;
+      } catch (_) {}
+      await _storage.deleteAccessToken();
+      await _ratingsStorage?.clear();
+    } catch (_) {
+      if (_isCurrent(version)) {
+        message = '??λ맂 ?몄쬆 ?뺣낫瑜?吏?곗? 紐삵뻽?댁슂. ???ъ떎???꾩뿉 ??μ냼 ?곹깭瑜??뺤씤??二쇱꽭??';
+      }
+    } finally {
+      storageCleanupInProgress = false;
+      if (_isCurrent(version)) _notify();
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _sessionVersion++;
+    super.dispose();
+  }
+}
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\view_models\edit_profile_view_model.dart ===
+import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
+
+import '../core/network/api_error.dart';
+import '../data/services/member_api_service.dart';
+import 'auth_view_model.dart';
+
+enum EditProfileStatus { idle, saving, success, failure }
+
+class EditProfileViewModel extends ChangeNotifier {
+  EditProfileViewModel(this._memberApi, this._auth);
+
+  final MemberApiService _memberApi;
+  final AuthViewModel _auth;
+
+  EditProfileStatus status = EditProfileStatus.idle;
+  String? nicknameError;
+  String? message;
+  bool _disposed = false;
+
+  String? validateNickname(String value) {
+    final nickname = value.trim();
+    if (nickname.length < 2 || nickname.length > 12) {
+      return '?됰꽕?꾩? 2~12?먮줈 ?낅젰??二쇱꽭??';
+    }
+    return null;
+  }
+
+  Future<bool> save(String input) async {
+    if (status == EditProfileStatus.saving) return false;
+
+    final version = _auth.sessionVersion;
+    if (_disposed ||
+        _auth.status != AuthStatus.signedIn ||
+        _auth.member == null) {
+      return false;
+    }
+
+    final nickname = input.trim();
+    nicknameError = validateNickname(nickname);
+    if (nicknameError != null) {
+      _notify();
+      return false;
+    }
+
+    if (nickname == _auth.member?.nickname) {
+      status = EditProfileStatus.success;
+      _notify();
+      return true;
+    }
+
+    status = EditProfileStatus.saving;
+    nicknameError = null;
+    message = null;
+    _notify();
+
+    try {
+      final updated = await _memberApi.updateNickname(nickname);
+      if (_disposed ||
+          version != _auth.sessionVersion ||
+          _auth.status != AuthStatus.signedIn) {
+        return false;
+      }
+      _auth.updateMember(updated);
+      status = EditProfileStatus.success;
+      _notify();
+      return true;
+    } on DioException catch (error) {
+      if (_disposed ||
+          version != _auth.sessionVersion ||
+          _auth.status != AuthStatus.signedIn) {
+        return false;
+      }
+      final code = apiErrorCode(error);
+      status = EditProfileStatus.failure;
+      switch (code) {
+        case 'AUTH401_2' || 'AUTH401_3' || 'AUTH401_4':
+          await _auth.expireSession();
+        case 'MEMBER409_1':
+          nicknameError = '?대? ?ъ슜 以묒씤 ?됰꽕?꾩씠?먯슂.';
+        case 'COMMON400':
+          nicknameError = apiErrorMessage(error) ?? '?됰꽕???뺤떇???뺤씤??二쇱꽭??';
+        case 'MEMBER404_1':
+          message = '?뚯썝 ?뺣낫瑜?李얠쓣 ???놁뼱??';
+        default:
+          message = '?ㅽ듃?뚰겕 ?곹깭瑜??뺤씤?섍퀬 ?ㅼ떆 ?쒕룄??二쇱꽭??';
+      }
+    } catch (_) {
+      if (_disposed || version != _auth.sessionVersion) return false;
+      status = EditProfileStatus.failure;
+      message = '?????녿뒗 ?ㅻ쪟媛 諛쒖깮?덉뼱??';
+    }
+    _notify();
+    return false;
+  }
+
+  void _notify() {
+    if (!_disposed) notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+}
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\view_models\learning_member_session.dart ===
+import 'package:flutter/foundation.dart';
+
+class LearningMemberSession extends ChangeNotifier {
+  int? memberId;
+
+  void setMemberId(int id) {
+    memberId = id;
+    notifyListeners();
+  }
+
+  void clear() {
+    memberId = null;
+    notifyListeners();
+  }
+}
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\view_models\movie_detail_view_model.dart ===
+import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
+
+import '../core/network/api_error.dart';
+import '../core/storage/my_ratings_storage.dart';
+import '../data/models/rating_dto.dart';
+import '../data/models/rating_request.dart';
+import '../data/models/tmdb_movie_dto.dart';
+import '../data/services/rating_api_service.dart';
+import 'auth_view_model.dart';
+import 'signup_view_model.dart';
+
+class MovieDetailViewModel extends ChangeNotifier {
+  MovieDetailViewModel(
+    this._ratingService,
+    this._authViewModel,
+    this.movie, [
+    MyRatingsStorage? ratingsStorage,
+  ]) : _ratingsStorage = ratingsStorage;
+
+  final RatingApiService _ratingService;
+  final AuthViewModel _authViewModel;
+  final TmdbMovieDto movie;
+  final MyRatingsStorage? _ratingsStorage;
+
+  SubmitStatus submitStatus = SubmitStatus.idle;
+  String? submitMessage;
+  RatingDto? savedRating;
+  bool _disposed = false;
+
+  Future<void> loadSavedRating() async {
+    final storage = _ratingsStorage;
+    if (storage == null) return;
+    final list = await storage.readRatings();
+    if (_disposed) return;
+
+    RatingDto? matched;
+    for (final item in list) {
+      if (item.movieId == movie.id) {
+        matched = item;
+        break;
+      }
+    }
+    savedRating = matched;
+    if (!_disposed) notifyListeners();
+  }
+
+  Future<void> createRating({required int score, String? comment}) async {
+    if (_authViewModel.status != AuthStatus.signedIn) {
+      submitStatus = SubmitStatus.error;
+      submitMessage = '濡쒓렇?????됱젏???④만 ???덉뼱??';
+      if (!_disposed) notifyListeners();
+      return;
+    }
+    if (submitStatus == SubmitStatus.submitting) return;
+
+    final version = _authViewModel.sessionVersion;
+    submitStatus = SubmitStatus.submitting;
+    submitMessage = null;
+    if (!_disposed) notifyListeners();
+
+    try {
+      final created = await _ratingService.createRating(
+        CreateRatingRequest(
+          movieId: movie.id,
+          score: score,
+          comment: comment,
+        ),
+      );
+      if (_disposed || version != _authViewModel.sessionVersion) return;
+      await _ratingsStorage?.upsertRating(created);
+      if (_disposed || version != _authViewModel.sessionVersion) return;
+      savedRating = created;
+      submitStatus = SubmitStatus.success;
+    } on DioException catch (error) {
+      if (_disposed || version != _authViewModel.sessionVersion) return;
+      final code = apiErrorCode(error);
+      if (code == 'AUTH401_2' || code == 'AUTH401_3' || code == 'AUTH401_4') {
+        await _authViewModel.expireSession();
+        return;
+      }
+      submitStatus = SubmitStatus.error;
+      submitMessage = switch (code) {
+        'RATING403_1' => '???됱젏???묒꽦??沅뚰븳???놁뼱??',
+        'RATING409_1' => '?대? ???곹솕???됱젏???④꼈?댁슂.',
+        _ => writeErrorMessage(error),
+      };
+    }
+    if (!_disposed && version == _authViewModel.sessionVersion) {
+      notifyListeners();
+    }
+  }
+
+  Future<void> updateSavedRating({
+    required int score,
+    String? comment,
+  }) async {
+    final current = savedRating;
+    if (current == null) return;
+
+    final version = _authViewModel.sessionVersion;
+    submitMessage = null;
+    try {
+      final updated = await _ratingService.updateRating(
+        ratingId: current.ratingId,
+        score: score,
+        comment: comment,
+      );
+      if (_disposed || version != _authViewModel.sessionVersion) return;
+      await _ratingsStorage?.upsertRating(updated);
+      if (_disposed || version != _authViewModel.sessionVersion) return;
+      savedRating = updated;
+      if (!_disposed) notifyListeners();
+    } on DioException catch (error) {
+      if (_disposed || version != _authViewModel.sessionVersion) return;
+      final code = apiErrorCode(error);
+      if (code == 'AUTH401_2' || code == 'AUTH401_3' || code == 'AUTH401_4') {
+        await _authViewModel.expireSession();
+        return;
+      }
+      submitMessage = switch (code) {
+        'RATING403_1' => '蹂몄씤???묒꽦???됱젏留??섏젙?????덉뼱??',
+        'RATING404_1' => '議댁옱?섏? ?딅뒗 ?됱젏?댁뿉??',
+        _ => writeErrorMessage(error),
+      };
+      if (!_disposed) notifyListeners();
+      rethrow;
+    }
+  }
+
+  Future<void> deleteSavedRating() async {
+    final current = savedRating;
+    if (current == null) return;
+
+    final version = _authViewModel.sessionVersion;
+    submitMessage = null;
+    try {
+      await _ratingService.deleteRating(current.ratingId);
+      if (_disposed || version != _authViewModel.sessionVersion) return;
+      await _ratingsStorage?.removeRating(current.ratingId);
+      if (_disposed || version != _authViewModel.sessionVersion) return;
+      savedRating = null;
+      if (!_disposed) notifyListeners();
+    } on DioException catch (error) {
+      if (_disposed || version != _authViewModel.sessionVersion) return;
+      final code = apiErrorCode(error);
+      if (code == 'AUTH401_2' || code == 'AUTH401_3' || code == 'AUTH401_4') {
+        await _authViewModel.expireSession();
+        return;
+      }
+      submitMessage = switch (code) {
+        'RATING403_1' => '蹂몄씤???묒꽦???됱젏留???젣?????덉뼱??',
+        'RATING404_1' => '?대? ??젣?섏뿀嫄곕굹 議댁옱?섏? ?딅뒗 ?됱젏?댁뿉??',
+        _ => writeErrorMessage(error),
+      };
+      if (!_disposed) notifyListeners();
+      rethrow;
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+}
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\view_models\movie_home_view_model.dart ===
+import 'package:flutter/material.dart';
+
+import '../data/models/tmdb_movie_dto.dart';
+import '../data/services/tmdb_movie_service.dart';
+
+enum MovieHomeLoadStatus {
+  idle,
+  loading,
+  success,
+  empty,
+  error,
+}
+
+class MovieHomeViewModel extends ChangeNotifier {
+  MovieHomeViewModel(this._service);
+
+  final TmdbMovieService _service;
+
+  List<TmdbMovieDto> popular = [];
+  MovieHomeLoadStatus status = MovieHomeLoadStatus.idle;
+  String? message;
+
+  // 1. disposed ?곹깭瑜?異붿쟻??蹂??異붽?
+  bool _disposed = false;
+
+  Future<void> loadPopular() async {
+    status = MovieHomeLoadStatus.loading;
+    message = null;
+    notifyListeners();
+
+    try {
+      final page = await _service.fetchPopular(
+        page: 1,
+      );
+
+      // 2. ?곗씠?곌? ?꾩갑?덉쓣 ???대? ?붾㈃???щ씪議뚮떎硫??댄썑 肄붾뱶瑜??ㅽ뻾?섏? ?딄퀬 以묐떒
+      if (_disposed) return;
+
+      popular = page.results.take(5).toList();
+
+      status = popular.isEmpty
+          ? MovieHomeLoadStatus.empty
+          : MovieHomeLoadStatus.success;
+    } catch (_) {
+      // 3. ?먮윭 諛쒖깮 ?쒖뿉???붾㈃???щ씪議뚮떎硫?以묐떒
+      if (_disposed) return;
+
+      status = MovieHomeLoadStatus.error;
+      message = '?멸린 ?곹솕瑜?遺덈윭?ㅼ? 紐삵뻽?듬땲??';
+    }
+
+    // 4. ?붾㈃???댁븘?덉쓣 ?뚮쭔 notifyListeners ?몄텧
+    if (!_disposed) {
+      notifyListeners();
+    }
+  }
+
+  @override
+  void dispose() {
+    // ?몙 5. ViewModel???뚭린????_disposed瑜?true濡?蹂寃?
+    _disposed = true;
+    super.dispose();
+  }
+}
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\view_models\movie_list_view_model.dart ===
+import 'package:flutter/material.dart';
+
+import '../data/models/tmdb_genre_dto.dart';
+import '../data/models/tmdb_movie_dto.dart';
+import '../data/services/tmdb_movie_service.dart';
+
+enum MovieListLoadStatus {
+  idle,
+  loading,
+ success,
+  empty,
+  error,
+}
+
+class MovieListViewModel extends ChangeNotifier {
+  MovieListViewModel(this._service);
+
+  final TmdbMovieService _service;
+
+  List<TmdbMovieDto> movies = [];
+  List<TmdbGenreDto> genres = [];
+
+  int? selectedGenreId;
+
+  MovieListLoadStatus status = MovieListLoadStatus.idle;
+
+  String? message;
+
+  Future<void> loadInitial() async {
+    status = MovieListLoadStatus.loading;
+    message = null;
+
+    notifyListeners();
+
+    try {
+      genres = await _service.fetchGenres();
+
+      if (!hasListeners) return;
+
+      await loadMovies();
+      
+      if (!hasListeners) return;
+    } catch (_) {
+      status = MovieListLoadStatus.error;
+      message = '?곹솕 紐⑸줉??遺덈윭?ㅼ? 紐삵뻽?듬땲??';
+
+      // ?뮕 留덉?留?notifyListeners() ?몄텧 ?꾩뿉???덉쟾??泥댄겕
+      if (hasListeners) {
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<void> loadMovies({
+    int? genreId,
+  }) async {
+    status = MovieListLoadStatus.loading;
+    message = null;
+
+    notifyListeners();
+
+    try {
+      final byId = <int, TmdbMovieDto>{};
+
+      var pageNumber = 1;
+      var hasNextPage = true;
+
+      while (byId.length < 30 && hasNextPage) {
+        final page = await _service.discoverMovies(
+          page: pageNumber,
+          genreId: genreId,
+        );
+
+        for (final movie in page.results) {
+          byId[movie.id] = movie;
+
+          if (byId.length == 30) {
+            break;
+          }
+        }
+
+        hasNextPage =
+            pageNumber < page.totalPages &&
+            page.results.isNotEmpty;
+
+        pageNumber++;
+      }
+
+      movies = byId.values.take(30).toList();
+
+      // empty瑜??꾪븳 鍮꾩슦湲?
+      //movies = [];
+
+      status = movies.isEmpty
+          ? MovieListLoadStatus.empty
+          : MovieListLoadStatus.success;
+    } catch (_) {
+      status = MovieListLoadStatus.error;
+      message = '?곹솕 紐⑸줉??遺덈윭?ㅼ? 紐삵뻽?듬땲??';
+    }
+
+    notifyListeners();
+  }
+
+  Future<void> changeGenre(
+    int? genreId,
+  ) async {
+    selectedGenreId = genreId;
+
+    await loadMovies(
+      genreId: genreId,
+    );
+  }
+}
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\view_models\my_ratings_view_model.dart ===
+import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
+
+import '../core/network/api_error.dart';
+import '../core/storage/my_ratings_storage.dart';
+import '../data/models/rating_with_movie.dart';
+import '../data/models/tmdb_movie_dto.dart';
+import '../data/services/rating_api_service.dart';
+import '../data/services/tmdb_movie_service.dart';
+import 'auth_view_model.dart';
+
+enum MyRatingsLoadStatus { idle, loading, success, empty, error }
+
+class MyRatingsViewModel extends ChangeNotifier {
+  MyRatingsViewModel(
+    this._service,
+    this._movieService,
+    this._authViewModel,
+    this.memberId, [
+    MyRatingsStorage? ratingsStorage,
+  ]) : _ratingsStorage = ratingsStorage;
+
+  final RatingApiService _service;
+  final TmdbMovieService _movieService;
+  final AuthViewModel _authViewModel;
+  final int memberId;
+  final MyRatingsStorage? _ratingsStorage;
+  final Map<int, TmdbMovieDto?> _movieCache = {};
+  int _requestVersion = 0;
+  bool _disposed = false;
+
+  List<RatingWithMovie> ratings = const [];
+  MyRatingsLoadStatus status = MyRatingsLoadStatus.idle;
+  String? message;
+  String? refreshWarning;
+
+  Future<void> load() async {
+    final version = ++_requestVersion;
+    status = MyRatingsLoadStatus.loading;
+    message = null;
+    notifyListeners();
+
+    final localRatings = await _ratingsStorage?.readRatings() ?? const [];
+    if (_disposed || version != _requestVersion) return;
+
+    final moviesById = <int, TmdbMovieDto?>{};
+    for (final rating in localRatings) {
+      if (_disposed || version != _requestVersion) return;
+      if (!_movieCache.containsKey(rating.movieId)) {
+        try {
+          _movieCache[rating.movieId] =
+              await _movieService.findMovieById(rating.movieId);
+        } on DioException {
+          // ?쇱떆???ㅽ듃?뚰겕 ?ㅻ쪟??罹먯떆?섏? ?딆쓬
+        }
+      }
+      moviesById[rating.movieId] = _movieCache[rating.movieId];
+    }
+
+    if (_disposed || version != _requestVersion) return;
+    final entries = <RatingWithMovie>[];
+    var missingMovies = 0;
+    for (final rating in localRatings) {
+      final movie = moviesById[rating.movieId];
+      if (movie == null) missingMovies++;
+      entries.add(RatingWithMovie(rating: rating, movie: movie));
+    }
+
+    ratings = entries;
+    status = entries.isEmpty
+        ? MyRatingsLoadStatus.empty
+        : MyRatingsLoadStatus.success;
+    if (missingMovies > 0) {
+      message = '?쇰? ?곹솕 ?뺣낫??placeholder濡??쒖떆?⑸땲??';
+    }
+    if (!_disposed && version == _requestVersion) notifyListeners();
+  }
+
+  Future<void> _refreshAfterWrite() async {
+    await load();
+    if (status == MyRatingsLoadStatus.error) {
+      refreshWarning = '??μ? ?꾨즺?먯?留?紐⑸줉??遺덈윭?ㅼ? 紐삵뻽?댁슂. 議고쉶留??ㅼ떆 ?쒕룄??二쇱꽭??';
+      notifyListeners();
+    } else {
+      refreshWarning = null;
+    }
+  }
+
+  Future<void> updateRating({
+    required int ratingId,
+    required int score,
+    String? comment,
+  }) async {
+    final version = _authViewModel.sessionVersion;
+    try {
+      final updated = await _service.updateRating(
+        ratingId: ratingId,
+        score: score,
+        comment: comment,
+      );
+      if (_disposed || version != _authViewModel.sessionVersion) return;
+      await _ratingsStorage?.upsertRating(updated);
+      if (_disposed || version != _authViewModel.sessionVersion) return;
+    } on DioException catch (error) {
+      if (_disposed || version != _authViewModel.sessionVersion) return;
+      final code = apiErrorCode(error);
+      if (code == 'AUTH401_2' || code == 'AUTH401_3' || code == 'AUTH401_4') {
+        await _authViewModel.expireSession();
+        return;
+      }
+      message = switch (code) {
+        'RATING403_1' => '蹂몄씤???묒꽦???됱젏留??섏젙?????덉뼱??',
+        'RATING404_1' => '議댁옱?섏? ?딅뒗 ?됱젏?댁뿉??',
+        _ => writeErrorMessage(error),
+      };
+      notifyListeners();
+      if (shouldRefreshAfterRatingError(error)) await load();
+      rethrow;
+    }
+    await _refreshAfterWrite();
+  }
+
+  Future<void> deleteRating(int ratingId) async {
+    final version = _authViewModel.sessionVersion;
+    try {
+      await _service.deleteRating(ratingId);
+      if (_disposed || version != _authViewModel.sessionVersion) return;
+      await _ratingsStorage?.removeRating(ratingId);
+      if (_disposed || version != _authViewModel.sessionVersion) return;
+    } on DioException catch (error) {
+      if (_disposed || version != _authViewModel.sessionVersion) return;
+      final code = apiErrorCode(error);
+      if (code == 'AUTH401_2' || code == 'AUTH401_3' || code == 'AUTH401_4') {
+        await _authViewModel.expireSession();
+        return;
+      }
+      message = switch (code) {
+        'RATING403_1' => '蹂몄씤???묒꽦???됱젏留???젣?????덉뼱??',
+        'RATING404_1' => '?대? ??젣?섏뿀嫄곕굹 議댁옱?섏? ?딅뒗 ?됱젏?댁뿉??',
+        _ => writeErrorMessage(error),
+      };
+      notifyListeners();
+      if (shouldRefreshAfterRatingError(error)) await load();
+      rethrow;
+    }
+    await _refreshAfterWrite();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _requestVersion++;
+    super.dispose();
+  }
+}
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\view_models\signup_view_model.dart ===
+import 'package:flutter/foundation.dart';
+import 'package:dio/dio.dart';
+import '../data/services/sign_up_service.dart';
+import '../data/models/create_member_request.dart';
+import '../data/models/common_response.dart';
+
+enum CheckStatus { idle, checking, available, duplicated, error }
+enum SubmitStatus { idle, submitting, success, error }
+
+class SignUpViewModel extends ChangeNotifier {
+  SignUpViewModel(this._service);
+  final SignUpService _service;
+
+  // ?됰꽕??& ?대찓??以묐났 ?뺤씤 愿???곹깭
+  CheckStatus nicknameCheckStatus = CheckStatus.idle;
+  String? nicknameErrorText;
+  String? _duplicatedNickname;
+  String _currentNickname = '';
+  int _requestVersion = 0;
+  bool _disposed = false;
+
+  CheckStatus emailCheckStatus = CheckStatus.idle;
+  String? emailErrorText;
+  String? _duplicatedEmail;
+  String _currentEmail = '';
+
+  // ?뚯썝媛???쒖텧 愿???곹깭 (7二쇱감 異붽?)
+  SubmitStatus submitStatus = SubmitStatus.idle;
+  int? createdMemberId; // 媛???깃났 ?묐떟?먯꽌 ?쎌? ?ㅼ젣 ID
+  String? passwordErrorText;
+  String? snackbarMessage;
+
+  bool get canCheckEmail =>
+      emailCheckStatus != CheckStatus.checking &&
+      emailCheckStatus != CheckStatus.duplicated;
+
+  bool get canCheckNickname =>
+      nicknameCheckStatus != CheckStatus.checking &&
+      nicknameCheckStatus != CheckStatus.duplicated;
+
+  void onNicknameChanged(String value) {
+    final trimmed = value.trim();
+    _currentNickname = trimmed;
+    _requestVersion++; // ?댁쟾 ?붿껌???묐떟??臾댄슚?뷀빀?덈떎.
+    if (_duplicatedNickname != null && trimmed == _duplicatedNickname) {
+      nicknameCheckStatus = CheckStatus.duplicated;
+      nicknameErrorText = '?대? ?ъ슜 以묒씤 ?됰꽕?꾩엯?덈떎.';
+    } else {
+      nicknameCheckStatus = CheckStatus.idle;
+      nicknameErrorText = null;
+    }
+    if (!_disposed) notifyListeners();
+  }
+
+  void onEmailChanged(String value) {
+    final trimmed = value.trim();
+    _currentEmail = trimmed;
+    _requestVersion++;
+    if (_duplicatedEmail != null && trimmed == _duplicatedEmail) {
+      emailCheckStatus = CheckStatus.duplicated;
+      emailErrorText = '?대? ?ъ슜 以묒씤 ?대찓?쇱엯?덈떎.';
+    } else {
+      emailCheckStatus = CheckStatus.idle;
+      emailErrorText = null;
+    }
+    if (!_disposed) notifyListeners();
+  }
+
+  void onPasswordChanged() {
+    passwordErrorText = null;
+    notifyListeners();
+  }
+
+  Future<void> checkNickname(String value) async {
+    final requested = value.trim();
+    if (requested.isEmpty || requested != _currentNickname ||
+        !canCheckNickname) return;
+
+    final version = ++_requestVersion;
+    nicknameCheckStatus = CheckStatus.checking;
+    nicknameErrorText = null;
+    notifyListeners();
+
+    try {
+      if (requested == 'taken') {
+        await Future.delayed(const Duration(milliseconds: 300));
+        if (_disposed || version != _requestVersion || _currentNickname != requested) return;
+        nicknameCheckStatus = CheckStatus.duplicated;
+        nicknameErrorText = '?대? ?ъ슜 以묒씤 ?됰꽕?꾩엯?덈떎.';
+        _duplicatedNickname = requested;
+        notifyListeners();
+        return;
+      }
+
+      if (requested == 'error') {
+        await Future.delayed(const Duration(milliseconds: 300));
+        if (_disposed || version != _requestVersion || _currentNickname != requested) return;
+        nicknameCheckStatus = CheckStatus.error;
+        nicknameErrorText = '以묐났 ?뺤씤???ㅽ뙣?덉뒿?덈떎. ?ㅼ떆 ?쒕룄??二쇱꽭??';
+        notifyListeners();
+        return;
+      }
+
+      final available = await _service.checkNickname(requested);
+      if (_disposed || version != _requestVersion ||
+          _currentNickname != requested) return;
+      nicknameCheckStatus = available
+          ? CheckStatus.available : CheckStatus.duplicated;
+      nicknameErrorText = available
+          ? null : '?대? ?ъ슜 以묒씤 ?됰꽕?꾩엯?덈떎.';
+      if (!available) _duplicatedNickname = requested;
+    } on DioException {
+      if (_disposed || version != _requestVersion ||
+          _currentNickname != requested) return;
+      nicknameCheckStatus = CheckStatus.error;
+      nicknameErrorText = '以묐났 ?뺤씤???ㅽ뙣?덉뒿?덈떎. ?ㅼ떆 ?쒕룄??二쇱꽭??';
+    }
+    if (!_disposed && version == _requestVersion) notifyListeners();
+  }
+
+  Future<void> checkEmail(String value) async {
+    final requested = value.trim();
+    if (requested.isEmpty || requested != _currentEmail || !canCheckEmail) return;
+
+    final version = ++_requestVersion;
+    emailCheckStatus = CheckStatus.checking;
+    emailErrorText = null;
+    notifyListeners();
+
+    try {
+      final available = await _service.checkEmail(requested);
+      if (_disposed || version != _requestVersion || _currentEmail != requested) return;
+      emailCheckStatus = available ? CheckStatus.available : CheckStatus.duplicated;
+      emailErrorText = available ? null : '?대? ?ъ슜 以묒씤 ?대찓?쇱엯?덈떎.';
+      if (!available) _duplicatedEmail = requested;
+    } on DioException {
+      if (_disposed || version != _requestVersion || _currentEmail != requested) return;
+      emailCheckStatus = CheckStatus.error;
+      emailErrorText = '以묐났 ?뺤씤???ㅽ뙣?덉뒿?덈떎. ?ㅼ떆 ?쒕룄??二쇱꽭??';
+    }
+    if (!_disposed && version == _requestVersion) notifyListeners();
+  }
+
+  // 7二쇱감 ?뚯썝媛??POST ?쒖텧 硫붿꽌??
+  Future<void> submit(CreateMemberRequest request) async {
+    if (submitStatus == SubmitStatus.submitting) return;
+    submitStatus = SubmitStatus.submitting;
+    createdMemberId = null;
+    passwordErrorText = null;
+    snackbarMessage = null;
+    notifyListeners();
+
+    try {
+      final response = await _service.signUp(request);
+      final id = response.result?.memberId;
+      if (id == null) throw StateError('?뚯썝媛??寃곌낵??memberId媛 ?놁뒿?덈떎.');
+      createdMemberId = id;
+      submitStatus = SubmitStatus.success;
+    } on DioException catch (error) {
+      submitStatus = SubmitStatus.error;
+      final message = writeSignUpErrorMessage(error);
+      if (error.response?.statusCode == 400 && message.contains('鍮꾨?踰덊샇')) {
+        passwordErrorText = message;
+      } else {
+        snackbarMessage = message;
+      }
+    } on StateError {
+      submitStatus = SubmitStatus.error;
+      snackbarMessage = '媛??寃곌낵瑜??뺤씤?섏? 紐삵뻽?듬땲?? ???붿껌 ?꾩뿉 ?쒕쾭 ?곹깭瑜??뺤씤??二쇱꽭??';
+    }
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _requestVersion++;
+    super.dispose();
+  }
+}
+
+// 7二쇱감 媛?대뱶??留욎텣 ?뺢탳???먮윭 硫붿떆吏 ?몃뱾???⑥닔
+String writeSignUpErrorMessage(DioException error) {
+  final data = error.response?.data;
+  final common = data is Map<String, dynamic>
+      ? CommonResponse<Object?>.fromJson(data, (value) => value)
+      : null;
+  return common?.message ?? '?뚯썝媛?낆뿉 ?ㅽ뙣?덉뒿?덈떎. ?좎떆 ???ㅼ떆 ?쒕룄??二쇱꽭??';
+}
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\widgets\common_app_bar.dart ===
+import 'package:flutter/material.dart';
+import '../themes/app_colors.dart';
+import '../themes/app_text_styles.dart';
+
+class CommonAppBar extends StatelessWidget implements PreferredSizeWidget {
+  const CommonAppBar({
+    super.key,
+    required this.title,
+    this.onBack,
+    this.actions,
+    this.centerTitle = false,
+    this.titleStyle,
+  });
+
+  final String title;
+  final VoidCallback? onBack;
+  final List<Widget>? actions;
+  final bool centerTitle;
+  final TextStyle? titleStyle;
+
+  @override
+  Widget build(BuildContext context) {
+    return AppBar(
+      title: Text(
+        title,
+        style: titleStyle ?? AppTextStyles.titleLarge.copyWith(color: AppColors.violet),
+      ),
+      centerTitle: centerTitle,
+      leading: onBack == null ? null : IconButton(icon: const Icon(Icons.arrow_back), onPressed: onBack),
+      actions: actions,
+    );
+  }
+
+  @override
+  Size get preferredSize => const Size.fromHeight(kToolbarHeight);
+}
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\widgets\movie_card.dart ===
+import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
+import '../models/movie.dart';
+import '../themes/app_colors.dart';
+import '../widgets/tmdb_poster_image.dart';
+
+class MovieCard extends StatelessWidget {
+  const MovieCard({super.key, required this.movie});
+
+  final Movie movie;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: () => context.push(
+        '/movies/${movie.id}',
+        extra: movie,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  //child: Image.asset(movie.posterAsset, fit: BoxFit.cover),
+                  child: TmdbPosterImage(
+                    posterPath: movie.posterPath, // TMDB ?ъ뒪??寃쎈줈 諛섏쁺
+                    width: double.infinity,
+                    height: double.infinity,
+                    fit: BoxFit.cover,
+                  ),
+                ),
+                Positioned(
+                  top: 8,
+                  right: 8,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: Colors.black54,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.star, color: Colors.amber, size: 14),
+                        const SizedBox(width: 4),
+                        Text('${movie.rating}',
+                            style: const TextStyle(color: Colors.white, fontSize: 12)),
+                      ],
+                    ),
+                  ),
+                )
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            movie.title,
+            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          const SizedBox(height: 4),
+          Text(
+            '${movie.year} 쨌 ${movie.genre}',
+            style: const TextStyle(color: AppColors.gray, fontSize: 13),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\widgets\movie_list_empty.dart ===
+import 'package:flutter/material.dart';
+
+class MovieListEmpty extends StatelessWidget {
+  const MovieListEmpty({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return const Center(
+      child: Text(
+        '議곌굔??留욌뒗 ?곹솕媛 ?놁뒿?덈떎.',
+        style: TextStyle(fontSize: 16, color: Colors.grey),
+      ),
+    );
+  }
+}
+
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\widgets\movie_list_error.dart ===
+import 'package:flutter/material.dart';
+
+class MovieListError extends StatelessWidget {
+  const MovieListError({
+    super.key,
+    required this.onRetry,
+  });
+
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.error_outline, size: 48, color: Colors.redAccent),
+          const SizedBox(height: 12),
+          const Text(
+            '?곹솕瑜?遺덈윭?ㅼ? 紐삵뻽?듬땲??',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 16),
+          FilledButton(
+            onPressed: onRetry,
+            child: const Text('?ㅼ떆 ?쒕룄'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\widgets\movie_list_loading.dart ===
+import 'package:flutter/material.dart';
+
+class MovieListLoading extends StatelessWidget {
+  const MovieListLoading({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return const Center(
+      child: CircularProgressIndicator(),
+    );
+  }
+}
+
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\widgets\movie_rating_input.dart ===
+import 'package:flutter/material.dart';
+import 'package:flutter_rating_bar/flutter_rating_bar.dart';
+import '../themes/app_colors.dart';
+
+class MovieRatingInput extends StatelessWidget {
+  const MovieRatingInput({
+    super.key,
+    required this.rating,
+    required this.onChanged,
+    this.enabled = true,
+  });
+
+  final double rating;
+  final ValueChanged<double> onChanged;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) {
+    return RatingBar.builder(
+      initialRating: rating,
+      minRating: 1, // 理쒖냼 1?먮???
+      allowHalfRating: false, // 諛????⑥쐞 ?덉슜 ????(?뺤닔留??좏깮)
+      ignoreGestures: !enabled, // 鍮꾪솢?깊솕 ?곹깭 泥섎━
+      itemCount: 5,
+      itemSize: 40,
+      itemBuilder: (context, index) => const Icon(
+        Icons.star,
+        color: AppColors.violet,
+      ),
+      onRatingUpdate: onChanged,
+    );
+  }
+}
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\widgets\movielog_button.dart ===
+import 'package:flutter/material.dart';
+import '../themes/app_colors.dart';
+
+class MovieLogButton extends StatelessWidget {
+  const MovieLogButton({
+    super.key,
+    required this.label,
+    required this.onPressed,
+    this.isLoading = false,
+    this.width,
+  });
+
+  final String label;
+  final VoidCallback? onPressed;
+  final bool isLoading;
+  final double? width;
+
+  bool get _disabled => isLoading || onPressed == null;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: width,
+      height: 44,
+      child: ElevatedButton(
+        onPressed: _disabled ? null : onPressed,
+        style: ElevatedButton.styleFrom(
+          backgroundColor: AppColors.violet,
+          disabledBackgroundColor: AppColors.gray,
+          foregroundColor: AppColors.white,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+        ),
+        child: isLoading
+            ? const SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: AppColors.white,
+                ),
+              )
+            : Text(label),
+      ),
+    );
+  }
+}
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\widgets\rating_dialog.dart ===
+import 'package:flutter/material.dart';
+import '../themes/app_colors.dart';
+import 'movie_rating_input.dart';
+import 'movielog_button.dart';
+import '../data/models/rating_request.dart'; // validateServerScore媛 ?덈뒗 ?뚯씪 寃쎈줈
+
+class RatingDialog extends StatefulWidget {
+  const RatingDialog({
+    super.key,
+    this.initialScore = 0,
+    this.initialComment,
+    required this.onSubmit,
+  });
+
+  final int initialScore;
+  final String? initialComment;
+  final Future<void> Function(int score, String? comment) onSubmit;
+
+  @override
+  State<RatingDialog> createState() => _RatingDialogState();
+}
+
+class _RatingDialogState extends State<RatingDialog> {
+  late int _score = widget.initialScore;
+  late final _commentController =
+      TextEditingController(text: widget.initialComment ?? '');
+  bool _isSubmitting = false;
+  String? _errorText;
+
+  @override
+  void dispose() {
+    _commentController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return PopScope(
+      canPop: !_isSubmitting,
+      child: AlertDialog(
+        title: const Text('?됱젏???④꺼二쇱꽭??),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            MovieRatingInput(
+              rating: _score.toDouble(),
+              enabled: !_isSubmitting,
+              onChanged: (value) => setState(
+                () => _score = validateServerScore(value),
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _commentController,
+              maxLines: 3,
+              maxLength: 500,
+              enabled: !_isSubmitting,
+              decoration: const InputDecoration(
+                hintText: '肄붾찘?몃? ?④꺼蹂댁꽭??(?좏깮)',
+              ),
+            ),
+            if (_errorText != null) ...[
+              const SizedBox(height: 8),
+              Text(_errorText!, style: const TextStyle(color: Colors.red)),
+            ],
+          ],
+        ),
+        actions: [
+          MovieLogButton(
+            label: '痍⑥냼',
+            onPressed: _isSubmitting ? null : () => Navigator.pop(context, false),
+          ),
+          MovieLogButton(
+            label: '?뺤씤',
+            isLoading: _isSubmitting,
+            onPressed: _score > 0 && !_isSubmitting ? _onConfirm : null,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _onConfirm() async {
+    setState(() {
+      _isSubmitting = true;
+      _errorText = null;
+    });
+
+    final trimmed = _commentController.text.trim();
+    if (trimmed.length > 500) {
+      setState(() {
+        _isSubmitting = false;
+        _errorText = '肄붾찘?몃뒗 500???댄븯濡??낅젰??二쇱꽭??';
+      });
+      return;
+    }
+    try {
+      await widget.onSubmit(_score, trimmed.isEmpty ? null : trimmed);
+      if (!mounted) return;
+      Navigator.pop(context, true);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _isSubmitting = false;
+        _errorText = '??ν븯吏 紐삵뻽?듬땲?? ?좎떆 ???ㅼ떆 ?쒕룄??二쇱꽭??';
+      });
+    }
+  }
+}
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\widgets\register_input.dart ===
+import 'package:flutter/material.dart';
+import '../themes/app_colors.dart';
+import '../themes/app_text_styles.dart';
+
+class SignupInputSection extends StatelessWidget {
+  const SignupInputSection({
+    super.key,
+    required this.nicknameController,
+    required this.emailController,
+    required this.passwordController,
+    required this.emailFocusNode,
+    required this.passwordFocusNode,
+    required this.onChanged,
+  });
+
+  final TextEditingController nicknameController;
+  final TextEditingController emailController;
+  final TextEditingController passwordController;
+  final FocusNode emailFocusNode;
+  final FocusNode passwordFocusNode;
+  final VoidCallback onChanged;
+
+  Widget _buildInput({
+    required String label,
+    required String hint,
+    required TextEditingController controller,
+    required String? Function(String?) validator,
+    FocusNode? focusNode,
+    bool obscureText = false,
+    TextInputAction? textInputAction,
+    VoidCallback? onSubmitted,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: AppTextStyles.titleMediumB),
+        const SizedBox(height: 8),
+        TextFormField(
+          controller: controller,
+          focusNode: focusNode,
+          obscureText: obscureText,
+          textInputAction: textInputAction,
+          onChanged: (_) => onChanged(),
+          onFieldSubmitted: (_) => onSubmitted?.call(),
+          validator: validator,
+          autovalidateMode: AutovalidateMode.onUserInteraction,
+          decoration: InputDecoration(
+            hintText: hint,
+            hintStyle: AppTextStyles.bodyMedium.copyWith(color: AppColors.gray),
+            filled: true,
+            fillColor: (controller.text.isNotEmpty && validator(controller.text) != null)
+                ? Colors.red.shade50
+                : AppColors.gray.withOpacity(0.1),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            helperText: ' ',
+            helperStyle: const TextStyle(height: 0),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(8),
+              borderSide: const BorderSide(color: AppColors.gray),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(8),
+              borderSide: const BorderSide(color: AppColors.gray),
+            ),
+            errorBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(8),
+              borderSide: const BorderSide(color: Colors.red),
+            ),
+            focusedErrorBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(8),
+              borderSide: const BorderSide(color: Colors.red),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    const SizedBox(height: 24);
+    return Column(
+      children: [
+        _buildInput(
+          label: '?됰꽕??,
+          hint: '?됰꽕?꾩쓣 ?낅젰?댁＜?몄슂',
+          controller: nicknameController,
+          textInputAction: TextInputAction.next,
+          onSubmitted: () => emailFocusNode.requestFocus(),
+          validator: (v) {
+            final text = v?.trim() ?? '';
+            if (text.isEmpty) return '?됰꽕?꾩쓣 ?낅젰?댁＜?몄슂.';
+            if (text.length < 2) return '?됰꽕?꾩? 2???댁긽?댁뼱???⑸땲??';
+            return null;
+          },
+        ),
+        const SizedBox(height: 24),
+        _buildInput(
+          label: '?대찓??,
+          hint: '?대찓??二쇱냼瑜??낅젰?댁＜?몄슂',
+          controller: emailController,
+          focusNode: emailFocusNode,
+          textInputAction: TextInputAction.next,
+          onSubmitted: () => passwordFocusNode.requestFocus(),
+          validator: (v) {
+            final text = v?.trim() ?? '';
+            if (text.isEmpty) return '?대찓?쇱쓣 ?낅젰?댁＜?몄슂.';
+            if (!text.contains('@')) return '?щ컮瑜??대찓???뺤떇???꾨떃?덈떎.';
+            return null;
+          },
+        ),
+        const SizedBox(height: 24),
+        _buildInput(
+          label: '鍮꾨?踰덊샇',
+          hint: '鍮꾨?踰덊샇瑜??낅젰?댁＜?몄슂',
+          controller: passwordController,
+          focusNode: passwordFocusNode,
+          obscureText: true,
+          textInputAction: TextInputAction.done,
+          validator: (v) {
+            final text = v ?? '';
+            if (text.isEmpty) return '鍮꾨?踰덊샇瑜??낅젰?댁＜?몄슂.';
+            if (text.length < 8) return '鍮꾨?踰덊샇??8???댁긽?댁뼱???⑸땲??';
+            return null;
+          },
+        ),
+      ],
+    );
+  }
+}
+
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\widgets\register_submit_button.dart ===
+import 'package:flutter/material.dart';
+import '../themes/app_colors.dart';
+import '../themes/app_text_styles.dart';
+
+class SignupSubmitButton extends StatelessWidget {
+  const SignupSubmitButton({
+    super.key,
+    required this.canSubmit,
+    required this.onPressed,
+  });
+
+  final bool canSubmit;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: double.infinity,
+      child: ElevatedButton(
+        onPressed: canSubmit ? onPressed : null,
+        style: ElevatedButton.styleFrom(
+          backgroundColor: AppColors.violet,
+          foregroundColor: AppColors.white,
+          disabledBackgroundColor: AppColors.violet.withOpacity(0.3),
+          disabledForegroundColor: AppColors.white,
+          padding: const EdgeInsets.symmetric(vertical: 16),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(8),
+          ),
+        ),
+        child: const Text('媛?낇븯湲?, style: AppTextStyles.titleMediumW),
+      ),
+    );
+  }
+}
+
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\widgets\stat_item.dart ===
+import 'package:flutter/material.dart';
+
+class StatItem extends StatelessWidget {
+  const StatItem({
+    super.key,
+    required this.label,
+    required this.value,
+  });
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      decoration: BoxDecoration(
+        color: colors.primary.withOpacity(0.04),
+        border: Border.all(color: colors.primary.withOpacity(0.3)),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        children: [
+          Text(
+            label,
+            style: textTheme.bodySmall,
+          ),
+          const SizedBox(height: 4),
+          Text(
+            value,
+            style: textTheme.titleLarge?.copyWith(
+              color: colors.primary,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\widgets\terms_agreement.dart ===
+import 'package:flutter/material.dart';
+import '../themes/app_colors.dart';
+import '../themes/app_text_styles.dart';
+
+class TermsAgreementSection extends StatelessWidget {
+  const TermsAgreementSection({
+    super.key,
+    required this.isAgreed,
+    required this.onChanged,
+  });
+
+  final bool isAgreed;
+  final ValueChanged<bool?> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Checkbox(
+          value: isAgreed,
+          onChanged: onChanged,
+          activeColor: AppColors.violet,
+        ),
+        const Expanded(
+          child: Text(
+            '?꾩닔 ?쎄????숈쓽?⑸땲??',
+            style: AppTextStyles.bodyMedium,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+
+=== C:\umc_development\11th_Moblie_A\Jinyu\week8\movie_log\lib\widgets\tmdb_poster_image.dart ===
+import 'package:flutter/material.dart';
+
+class TmdbPosterImage extends StatelessWidget {
+  const TmdbPosterImage({
+    super.key,
+    required this.posterPath,
+    required this.width,
+    required this.height,
+    this.fit = BoxFit.cover,
+  });
+
+  final String? posterPath;
+  final double width;
+  final double height;
+  final BoxFit fit;
+
+  static const _baseUrl = 'https://image.tmdb.org/t/p';
+  static const _size = 'w500';
+
+  String? get _imageUrl {
+    if (posterPath == null || posterPath!.isEmpty) return null;
+    return '$_baseUrl/$_size$posterPath';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final imageUrl = _imageUrl;
+    if (imageUrl == null) return _placeholder(context);
+
+    return Image.network(
+      imageUrl,
+      width: width,
+      height: height,
+      fit: fit,
+      errorBuilder: (_, __, ___) => _placeholder(context),
+      loadingBuilder: (context, child, progress) {
+        if (progress == null) return child;
+        return Container(
+          width: width,
+          height: height,
+          color: Colors.grey.shade200,
+          alignment: Alignment.center,
+          child: const CircularProgressIndicator(strokeWidth: 2),
+        );
+      },
+    );
+  }
+
+  Widget _placeholder(BuildContext context) {
+    return Container(
+      width: width,
+      height: height,
+      color: Colors.grey.shade200,
+      alignment: Alignment.center,
+      child: const Icon(Icons.image_not_supported_outlined),
+    );
+  }
+}
+
+
