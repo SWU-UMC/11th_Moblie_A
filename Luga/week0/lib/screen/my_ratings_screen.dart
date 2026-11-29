@@ -100,6 +100,8 @@ class _RatingTile extends StatelessWidget {
             ),
         );
 
+        if (!context.mounted) return;
+
         if (saved == true && context.mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
                 const SnackBar(content: Text('평점을 수정했습니다.')),

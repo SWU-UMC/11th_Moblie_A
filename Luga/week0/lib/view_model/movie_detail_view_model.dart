@@ -39,7 +39,7 @@ class MovieDetailViewModel extends ChangeNotifier {
 
             if (isSessionExpiredError(error)) {
                 await _auth.expireSession(); // Router가 /login으로 이동
-                throw StateError('로그인이 만료되었습니다');
+                throw const SessionExpiredException();
             }
 
             // 400, 403, 409 등: 안내만 하고 로그인 상태는 유지

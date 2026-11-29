@@ -119,3 +119,7 @@ class CreateRatingRequest {
     'comment': comment,
   };
 }
+
+class SessionExpiredException implements Exception {
+  const SessionExpiredException();
+}

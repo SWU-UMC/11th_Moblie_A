@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'movie_rating_input.dart';
 import '../theme/app_colors.dart';
+import '../data/services/rating_api_service.dart';
 
 int validateServerScore(double value) => value.round().clamp(1, 5);
 
@@ -49,6 +50,10 @@ class _RatingDialogState extends State<RatingDialog> {
             Navigator.pop(context, true);
         } catch(error) {
             if(!mounted) return;
+            if(error is SessionExpiredException) {
+                Navigator.pop(context, false);
+                return;
+            }
             setState(() {
                 _isSubmitting = false;
                 _errorText = error is StateError

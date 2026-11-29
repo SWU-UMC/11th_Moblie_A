@@ -1,13 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_rating_bar/flutter_rating_bar.dart';
 import 'package:provider/provider.dart';
+import 'package:go_router/go_router.dart';
 import '../data/models/tmdb_movie_dto.dart';
 import '../view_model/movie_detail_view_model.dart';
 import '../widget/common_app_bar.dart';
 import '../widget/rating_dialog.dart';
 import '../widget/responsive_container.dart';
 import '../theme/app_colors.dart';
-import '../view_model/submit_status.dart';
 
 class MovieDetailScreen extends StatefulWidget {
     const MovieDetailScreen({super.key});
@@ -36,28 +36,30 @@ class _MovieDetailScreenState extends State<MovieDetailScreen> {
 
     Future<void> _openRatingDialog() async {
         final vm = context.read<MovieDetailViewModel>();
+        final messenger = ScaffoldMessenger.of(context);
+        final router = GoRouter.of(context);
 
         vm.clearSubmitState();
         final saved = await showDialog<bool>(
             context: context,
             barrierDismissible: false,
             builder: (_) => RatingDialog(
-                onSubmit: (score, comment) => 
-                    vm.createRating(score: score, comment:comment),
+                onSubmit: (score, comment) =>
+                    vm.createRating(score: score, comment: comment),
             ),
         );
-        if(!mounted) return;
+        if (!mounted) return;
 
-        final message = saved == true
-            ? '평점을 등록했습니다.'
-            : (vm.submitStatus == SubmitStatus.error ? vm.submitMessage : null);
-        if(message != null) {
-            ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                    content: Text(message),
-                    behavior: SnackBarBehavior.floating,
+        if (saved == true) {
+            messenger.showSnackBar(const SnackBar(content: Text('평점을 등록했어요.')));
+        } else if (vm.isDuplicate) {
+            messenger.showSnackBar(SnackBar(
+                content: const Text('이미 이 영화에 평점을 남겼어요.'),
+                action: SnackBarAction(
+                    label: '확인',
+                    onPressed: () => router.push('/my/ratings'),
                 ),
-            );
+            ));
         }
     }
 

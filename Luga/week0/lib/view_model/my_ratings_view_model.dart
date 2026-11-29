@@ -110,7 +110,7 @@ class MyRatingsViewModel extends ChangeNotifier {
       if (isSessionExpiredError(error)) {
         _isWriting = false;
         await _auth.expireSession();
-        throw StateError('로그인이 만료되었습니다.');
+        throw const SessionExpiredException();
       }
 
       // RATING403_1 등: 안내만 하고 로그인 상태는 유지합니다.
