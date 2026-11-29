@@ -13,7 +13,16 @@ class ProfileScreen extends StatelessWidget {
     @override
     Widget build(BuildContext context) {
         return Scaffold(
-            appBar: const CommonAppBar(title: '내 프로필', centerTitle: false),
+            appBar: AppBar(
+                title: const Text('내 프로필'),
+                centerTitle: false,
+                actions: [
+                    TextButton(
+                        onPressed: () => context.read<AuthViewModel>().logout(),
+                        child: const Text('로그아웃'),
+                    ),
+                ],
+            ),
             body: SafeArea(
                 child: ResponsiveContainer(
                     child: SingleChildScrollView(
