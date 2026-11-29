@@ -67,11 +67,20 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
                         itemBuilder: (context, index) {
                             final item = vm.items[index]; 
                             final movie = item.movie;
+
+                            final date = movie?.releaseDate;
+                            final year = (date == null || date.length < 4) ? '' : date.substring(0, 4);
+                            final genreNames = movie?.genres.map((g) => g.name).toList() ?? const [];
+                            final subtitle = [
+                                if (year.isNotEmpty) year,
+                                if (genreNames.isNotEmpty) genreNames.join('/'),
+                            ].join(' · ');
                             return _FavoriteCard(
                                 title: movie?.title ?? 'TMDB #${item.favorite.movieId}',
+                                subtitle: subtitle,
                                 posterPath: movie?.posterPath,
                                 failed: movie == null,
-                                onRetry: vm.refresh,
+                                onRetry: () => vm.refresh(),
                                 onTap: movie == null
                                     ? null
                                     : () async {
@@ -91,6 +100,7 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
 class _FavoriteCard extends StatelessWidget {
     const _FavoriteCard({
         required this.title,
+        required this.subtitle,
         required this.posterPath,
         required this.failed,
         required this.onRetry,
@@ -100,6 +110,7 @@ class _FavoriteCard extends StatelessWidget {
     static const _imageBase = 'https://image.tmdb.org/t/p/w185';
 
     final String title;
+    final String subtitle;
     final String? posterPath;
     final bool failed;
     final VoidCallback onRetry;
@@ -153,12 +164,13 @@ class _FavoriteCard extends StatelessWidget {
                                             ),
                                         ),
                                         const SizedBox(height: 6),
-                                        Text(
-                                            'TMDB 영화 ID로 연결합니다.',
-                                            style: textTheme.bodyMedium?.copyWith(
-                                                color: AppColors.textSecondary,
+                                        if(subtitle.isNotEmpty)
+                                            Text(
+                                                subtitle,
+                                                style: textTheme.bodyMedium?.copyWith(
+                                                    color: AppColors.textSecondary,
+                                                ),
                                             ),
-                                        ),
                                         const SizedBox(height: 6),
                                         Text(
                                             '즐겨찾기한 영화',

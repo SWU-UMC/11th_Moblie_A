@@ -105,7 +105,7 @@ class AppRouter {
               builder: (context, state) => ChangeNotifierProvider<PagedMoviesViewModel>(
                 create: (context) => PagedMoviesViewModel(
                   tmdbApi: context.read<TmdbMovieService>(),
-                )..loadInitial(),
+                )..loadInitialWithGenres(),
                 child: const MovieListScreen(),
               ),
               routes: [
