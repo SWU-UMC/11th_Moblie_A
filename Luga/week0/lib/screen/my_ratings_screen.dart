@@ -109,6 +109,7 @@ class _RatingTile extends StatelessWidget {
 
     Future<void> _delete(BuildContext context) async {
         final viewModel = context.read<MyRatingsViewModel>();
+        final messenger = ScaffoldMessenger.of(context);
 
         final confirmed = await showDialog<bool>(
             context: context,
@@ -134,8 +135,7 @@ class _RatingTile extends StatelessWidget {
         try{
             await viewModel.deleteRating(entry.rating.ratingId);
         } catch(_) {
-            if (!context.mounted) return;
-            ScaffoldMessenger.of(context).showSnackBar(
+            messenger.showSnackBar(
                 SnackBar(content: Text(viewModel.message ?? '삭제하지 못했습니다.')),
             );
         }

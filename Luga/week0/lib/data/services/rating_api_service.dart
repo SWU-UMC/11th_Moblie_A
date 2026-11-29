@@ -5,6 +5,9 @@ import '../../core/network/api_error.dart';
 // v7 성공 응답은 {status, ..., result} 형태라고 보고 result만 꺼냅니다.
 Object? _unwrapResult(Object? data) {
   if (data is! Map<String, dynamic>) throw StateError('응답 형식이 올바르지 않습니다.');
+  if (data['isSuccess'] == false) {
+    throw StateError(data['message'] as String? ?? '요청이 실패했습니다.');
+  }
   return data['result'];
 }
 
