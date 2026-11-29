@@ -3,6 +3,7 @@ import '../core/util/safe_notify.dart';
 import '../data/models/tmdb_movie_page_dto.dart';
 import '../data/models/tmdb_movie_dto.dart';
 import '../data/services/tmdb_movie_service.dart';
+import '../data/models/tmdb_genre_dto.dart';
 import 'load_phase.dart';
 
 class PagedMoviesViewModel extends ChangeNotifier with SafeNotify {
@@ -19,8 +20,28 @@ class PagedMoviesViewModel extends ChangeNotifier with SafeNotify {
     bool get hasMore => nextPage <= totalPages;
     String? errorMessage;
     String? loadMoreError;
+    List<TmdbGenreDto> genres = const [];
+    int? get selectedGenreId => _condition.genreId;
+    bool get isLoading => phase == LoadPhase.loading;
     int _requestGeneration = 0;
     ({int? genreId, String query}) _condition = (genreId: null, query: '');
+
+    Future<void> loadInitialWithGenres() async {
+        if (isDisposed) return;
+        try {
+            final fetched = await tmdbApi.fetchGenres();
+            if (isDisposed) return;
+            genres = fetched;
+        } catch (_) {
+            // 장르 실패는 목록을 막지 않습니다. 칩만 안 보입니다.
+        }
+        await loadInitial();
+    }
+
+    Future<void> selectGenre(int? genreId) async {
+        if (isLoading || genreId == selectedGenreId) return;
+        await loadInitial(genreId: genreId);
+    }
 
     Future<void> loadInitial({int? genreId, String query = ''}) async {
         if (isDisposed) return;

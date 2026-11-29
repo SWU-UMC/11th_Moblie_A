@@ -1,13 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../data/models/tmdb_genre_dto.dart';
-import '../view_model/movie_list_model.dart';
+import '../view_model/load_phase.dart';
+import '../view_model/paged_movies_view_model.dart';
 import '../widget/empty_view.dart';
 import '../widget/error_view.dart';
 import '../widget/loading_view.dart';
+import '../widget/movie_grid.dart';
+import '../widget/movie_page_footer.dart';
 import '../widget/responsive_container.dart';
 import '../theme/app_colors.dart';
-import '../widget/movie_grid.dart';
 
 class MovieListScreen extends StatelessWidget {
     const MovieListScreen({super.key});
@@ -29,7 +31,7 @@ class MovieListScreen extends StatelessWidget {
                                         Text(
                                             '영화',
                                             style: textTheme.titleLarge
-                                            ?.copyWith(color: AppColors.primary),
+                                                ?.copyWith(color: AppColors.primary),
                                         ),
                                         GestureDetector(
                                             onTap: () {},
@@ -38,28 +40,35 @@ class MovieListScreen extends StatelessWidget {
                                     ],
                                 ),
                             ),
-
                             const _GenreChips(),
                             const SizedBox(height: 16),
-
                             Expanded(
-                                child: Consumer<MovieListViewModel>(
-                                    builder: (context, viewModel, child) {
-                                        return switch (viewModel.status) {
-                                            MovieListLoadStatus.idle ||
-                                            MovieListLoadStatus.loading => 
-                                            const LoadingView(),
-                                            MovieListLoadStatus.error => ErrorView(
-                                                onRetry: () => context.read<MovieListViewModel>().retry(),
+                                child: Consumer<PagedMoviesViewModel>(
+                                    builder: (context, vm, child) {
+                                        final genreId = vm.selectedGenreId;
+                                        return switch (vm.phase) {
+                                            LoadPhase.idle || LoadPhase.loading =>
+                                                const LoadingView(),
+                                            LoadPhase.error => ErrorView(
+                                                onRetry: () => vm.loadInitial(genreId: genreId),
                                             ),
-                                            MovieListLoadStatus.empty => EmptyView(
+                                            LoadPhase.empty => EmptyView(
                                                 message: '아직 등록된 영화가 없어요.',
                                                 actionLabel: '새로고침',
-                                                onAction: () => context.read<MovieListViewModel>().retry(),
+                                                onAction: () => vm.loadInitial(genreId: genreId),
                                             ),
-                                            MovieListLoadStatus.success => MovieGrid(
-                                                movies: viewModel.movies,
-                                                genreNames: {for (final g in viewModel.genres) g.id: g.name},
+                                            LoadPhase.ready => Column(
+                                                children: [
+                                                    Expanded(
+                                                        child: MovieGrid(
+                                                            movies: vm.movies,
+                                                            genreNames: {
+                                                                for (final g in vm.genres) g.id: g.name,
+                                                            },
+                                                        ),
+                                                    ),
+                                                    MoviePageFooter(vm: vm),
+                                                ],
                                             ),
                                         };
                                     },
@@ -79,16 +88,16 @@ class _GenreChips extends StatelessWidget {
     @override
     Widget build(BuildContext context) {
         final genres = context
-            .select<MovieListViewModel, List<TmdbGenreDto>>((vm) => vm.genres);
+            .select<PagedMoviesViewModel, List<TmdbGenreDto>>((vm) => vm.genres);
         final selectedId =
-            context.select<MovieListViewModel, int?>((vm) => vm.selectedGenreId);
+            context.select<PagedMoviesViewModel, int?>((vm) => vm.selectedGenreId);
         final isLoading =
-            context.select<MovieListViewModel, bool>((vm) => vm.isLoading);
+            context.select<PagedMoviesViewModel, bool>((vm) => vm.isLoading);
 
         if (genres.isEmpty) return const SizedBox(height: 40);
 
         return IgnorePointer(
-            ignoring: isLoading, // 요청 중에는 탭 자체를 막음
+            ignoring: isLoading,
             child: AnimatedOpacity(
                 opacity: isLoading ? 0.5 : 1.0,
                 duration: const Duration(milliseconds: 150),
@@ -98,7 +107,7 @@ class _GenreChips extends StatelessWidget {
                         height: 40,
                         child: ListView.separated(
                             scrollDirection: Axis.horizontal,
-                            itemCount: genres.length + 1, // 0번 = 전체
+                            itemCount: genres.length + 1,
                             separatorBuilder: (_, _) => const SizedBox(width: 8),
                             itemBuilder: (context, index) {
                                 final genre = index == 0 ? null : genres[index - 1];
@@ -113,8 +122,8 @@ class _GenreChips extends StatelessWidget {
                                     selected: isSelected,
                                     showCheckmark: false,
                                     onSelected: (_) => context
-                                        .read<MovieListViewModel>()
-                                        .selectGenre(genre?.id),
+                                        .read<PagedMoviesViewModel>()
+                                        .loadInitial(genreId: genre?.id),
                                     selectedColor: AppColors.primary,
                                     backgroundColor: AppColors.primaryLight,
                                     labelStyle: TextStyle(

@@ -1,43 +1,52 @@
 import 'package:flutter/material.dart';
 
+import '../theme/app_colors.dart';
 import '../view_model/load_phase.dart';
 import '../view_model/paged_movies_view_model.dart';
 import 'movie_log_button.dart';
 
 class MoviePageFooter extends StatelessWidget {
-    const MoviePageFooter({
-        super.key,
-        required this.vm,
-    });
+    const MoviePageFooter({super.key, required this.vm});
 
     final PagedMoviesViewModel vm;
 
     @override
     Widget build(BuildContext context) {
+        final textTheme = Theme.of(context).textTheme;
+
+        // 마지막 page (500 상한 포함)
         if (!vm.hasMore && !vm.isLoadingMore && vm.loadMoreError == null) {
-            return const Padding(
-                padding: EdgeInsets.all(16),
+            return Padding(
+                padding: const EdgeInsets.all(16),
                 child: Text(
-                '더 이상 조회할 페이지가 없습니다.',
-                textAlign: TextAlign.center,
+                    '모든 영화를 확인했습니다.',
+                    textAlign: TextAlign.center,
+                    style: textTheme.bodyMedium?.copyWith(color: AppColors.textSecondary),
                 ),
             );
         }
 
+        final hasError = vm.loadMoreError != null;
+
         return Padding(
             padding: const EdgeInsets.all(16),
             child: Column(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                    if (vm.loadMoreError != null)
-                        Text(vm.loadMoreError!),
+                    if (hasError) ...[
+                        Text(
+                            '추가 영화 조회에 실패했습니다.',
+                            textAlign: TextAlign.center,
+                            style: textTheme.bodyMedium?.copyWith(color: AppColors.textSecondary),
+                        ),
+                        const SizedBox(height: 12),
+                    ],
                     MovieLogButton(
                         width: double.infinity,
-                        label: vm.loadMoreError == null
-                            ? '더 보기'
-                            : '다음 페이지 다시 시도',
+                        label: hasError ? '다음 페이지 다시 시도' : '더 보기',
                         isLoading: vm.isLoadingMore,
-                        onPressed: vm.phase == LoadPhase.ready
-                            ? vm.loadNextPage
+                        onPressed: vm.phase == LoadPhase.ready && !vm.isLoadingMore
+                            ? () => vm.loadNextPage()
                             : null,
                     ),
                 ],

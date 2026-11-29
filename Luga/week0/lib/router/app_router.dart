@@ -102,10 +102,9 @@ class AppRouter {
             ),
             GoRoute(
               path: '/movies',
-              builder: (context, state) =>
-                  ChangeNotifierProvider<MovieListViewModel>(
-                create: (context) => MovieListViewModel(
-                  context.read<TmdbMovieService>(),
+              builder: (context, state) => ChangeNotifierProvider<PagedMoviesViewModel>(
+                create: (context) => PagedMoviesViewModel(
+                  tmdbApi: context.read<TmdbMovieService>(),
                 )..loadInitial(),
                 child: const MovieListScreen(),
               ),
