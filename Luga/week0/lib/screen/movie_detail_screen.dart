@@ -1,0 +1,254 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_rating_bar/flutter_rating_bar.dart';
+import 'package:provider/provider.dart';
+import 'package:go_router/go_router.dart';
+import '../data/models/tmdb_movie_dto.dart';
+import '../view_model/movie_detail_view_model.dart';
+import '../view_model/favorite_detail_view_model.dart';
+import '../widget/common_app_bar.dart';
+import '../widget/favorite_button.dart';
+import '../widget/rating_dialog.dart';
+import '../widget/responsive_container.dart';
+import '../theme/app_colors.dart';
+
+class MovieDetailScreen extends StatefulWidget {
+    const MovieDetailScreen({super.key});
+
+    @override
+    State<MovieDetailScreen> createState() => _MovieDetailScreenState();
+}
+
+class _MovieDetailScreenState extends State<MovieDetailScreen> {
+    @override
+    void initState() {
+        super.initState();
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) context.read<FavoriteDetailViewModel>().load();
+        });
+    }
+
+    Future<void> _openRatingDialog() async {
+        final vm = context.read<MovieDetailViewModel>();
+        final messenger = ScaffoldMessenger.of(context);
+        final router = GoRouter.of(context);
+
+        vm.clearSubmitState();
+        final saved = await showDialog<bool>(
+            context: context,
+            barrierDismissible: false,
+            builder: (_) => RatingDialog(
+                onSubmit: (score, comment) =>
+                    vm.createRating(score: score, comment: comment),
+            ),
+        );
+        if (!mounted) return;
+
+        if (saved == true) {
+            messenger.showSnackBar(const SnackBar(content: Text('평점을 등록했어요.')));
+        } else if (vm.isDuplicate) {
+            messenger.showSnackBar(SnackBar(
+                content: const Text('이미 이 영화에 평점을 남겼어요.'),
+                action: SnackBarAction(
+                    label: '확인',
+                    onPressed: () => router.push('/my/ratings'),
+                ),
+            ));
+        }
+    }
+
+    @override
+    Widget build(BuildContext context) {
+        final vm = context.watch<MovieDetailViewModel>();
+
+        return _buildContent(context, vm.movie);
+    }
+
+    Widget _buildContent(BuildContext context, TmdbMovieDto movie) {
+        final textTheme = Theme.of(context).textTheme;
+        final posterUrl = movie.posterUrl;
+        final runtime = movie.runtime;
+        final genreNames = movie.genres.map((g) => g.name).toList();
+        final overview = movie.overview.trim();
+        final date = movie.releaseDate;
+        final year = (date == null || date.length < 4) ? '' : date.substring(0, 4);
+
+        const posterPlaceholder = Center(
+            child: Icon(Icons.movie_outlined, size: 64, color: AppColors.primary),
+        );
+
+        return Scaffold(
+            appBar: CommonAppBar(
+                title: 'Cinema Archive',
+                showBackButton: true,
+                fallbackLocation: '/movies',
+                actions: [
+                    IconButton(
+                        icon: const Icon(Icons.share),
+                        onPressed: () {},
+                    ),
+                ],
+            ),
+            body: SafeArea(
+                child: ResponsiveContainer(
+                    child: SingleChildScrollView(
+                        child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                                AspectRatio(
+                                    aspectRatio: 3 / 4,
+                                    child: Container(
+                                        color: AppColors.primaryLight,
+                                        child: posterUrl == null
+                                            ? posterPlaceholder
+                                            : Image.network(
+                                                posterUrl,
+                                                fit: BoxFit.cover,
+                                                loadingBuilder: (context, child, progress) =>
+                                                    progress == null ? child : posterPlaceholder,
+                                                errorBuilder: (context, error, stackTrace) => posterPlaceholder,
+                                            ),
+                                    ),
+                                ),
+                                Padding(
+                                    padding: const EdgeInsets.only(left: 24, right: 24, top: 24, bottom: 40),
+                                    child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                            Row(
+                                                crossAxisAlignment: CrossAxisAlignment.start,
+                                                children: [
+                                                    Expanded(
+                                                        child: Column(
+                                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                                            children: [
+                                                                Text(
+                                                                    movie.title.isEmpty ? '제목 없음' : movie.title,
+                                                                    style: textTheme.headlineMedium,
+                                                                ),
+                                                                const SizedBox(height: 8),
+                                                                Text(
+                                                                    [
+                                                                        if (year.isNotEmpty) year,
+                                                                        if (genreNames.isNotEmpty) genreNames.join('/'),
+                                                                        if (runtime != null && runtime > 0) '$runtime분',
+                                                                    ].join(' · '),
+                                                                    style: textTheme.bodyMedium,
+                                                                ),
+                                                            ],
+                                                        ),
+                                                    ),
+                                                    const FavoriteButton(),
+                                                ],
+                                            ),
+                                            const SizedBox(height: 12),
+
+                                            // 평점 (읽기 전용): TMDB는 10점 만점이라 5점 만점 별로 환산
+                                            Wrap(
+                                                crossAxisAlignment: WrapCrossAlignment.center,
+                                                children: [
+                                                    RatingBarIndicator(
+                                                        rating: movie.voteAverage / 2,
+                                                        itemCount: 5,
+                                                        itemSize: 20,
+                                                        itemBuilder: (context, index) {
+                                                            return const Icon(Icons.star, color: AppColors.primary);
+                                                        },
+                                                    ),
+                                                    const SizedBox(width: 8),
+                                                    Text(
+                                                        movie.voteAverage.toStringAsFixed(1),
+                                                        style: textTheme.bodyMedium,
+                                                    ),
+                                                ],
+                                            ),
+                                            const SizedBox(height: 16),
+
+                                            // 장르 배지
+                                            Wrap(
+                                                spacing: 8,
+                                                runSpacing: 8,
+                                                children: genreNames.map((tag) {
+                                                    return Container(
+                                                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                                                        decoration: BoxDecoration(
+                                                            color: AppColors.genreChipBackground,
+                                                            borderRadius: BorderRadius.circular(20),
+                                                        ),
+                                                        child: Text(
+                                                            tag,
+                                                            style: textTheme.bodyMedium?.copyWith(color: AppColors.textPrimary),
+                                                        ),
+                                                    );
+                                                }).toList(),
+                                            ),
+                                        ],
+                                    ),
+                                ),
+                                // 구분선
+                                const Divider(
+                                    height: 1,
+                                    thickness: 0.5,
+                                    color: AppColors.primary,
+                                ),
+
+                                Padding(
+                                    padding: const EdgeInsets.only(left: 24, right: 24, top: 16, bottom: 24),
+                                    child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                            Text('시놉시스', style: textTheme.headlineSmall),
+                                            const SizedBox(height: 12),
+                                            Text(
+                                                overview.isEmpty ? '아직 등록된 줄거리가 없습니다.' : overview,
+                                                style: textTheme.bodyMedium,
+                                            ),
+                                        ],
+                                    ),
+                                ),
+                            ],
+                        ),
+                    ),
+                ),
+            ),
+            // ResponsiveContainer 제거하여 하단 영역 레이아웃 제약 오류 해결
+            bottomNavigationBar: Container(
+                color: AppColors.surfaceLowest,
+                child: SafeArea(
+                    top: false,
+                    child: Container(
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(
+                            color: AppColors.surface,
+                            border: Border(top: BorderSide(color: AppColors.outline)),
+                        ),
+                        child: SizedBox(
+                            width: double.infinity,
+                            child: ElevatedButton(
+                                onPressed: _openRatingDialog,
+                                style: ElevatedButton.styleFrom(
+                                    backgroundColor: AppColors.primary,
+                                    foregroundColor: Colors.white,
+                                    minimumSize: const Size(0, 48),
+                                    shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(24),
+                                    ),
+                                ),
+                                child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: const [
+                                            Icon(Icons.edit),
+                                            SizedBox(width: 6),
+                                            Text('평점 남기기'),
+                                        ],
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        );
+    }
+}
