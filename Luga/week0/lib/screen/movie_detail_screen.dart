@@ -4,7 +4,9 @@ import 'package:provider/provider.dart';
 import 'package:go_router/go_router.dart';
 import '../data/models/tmdb_movie_dto.dart';
 import '../view_model/movie_detail_view_model.dart';
+import '../view_model/favorite_detail_view_model.dart';
 import '../widget/common_app_bar.dart';
+import '../widget/favorite_button.dart';
 import '../widget/rating_dialog.dart';
 import '../widget/responsive_container.dart';
 import '../theme/app_colors.dart';
@@ -17,21 +19,12 @@ class MovieDetailScreen extends StatefulWidget {
 }
 
 class _MovieDetailScreenState extends State<MovieDetailScreen> {
-    bool _isFavorite = false;
-
-    void _toggleFavorite() {
-        setState(() {
-            _isFavorite = !_isFavorite;
+    @override
+    void initState() {
+        super.initState();
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) context.read<FavoriteDetailViewModel>().load();
         });
-
-        // 기존 스낵바를 닫아 레이아웃 및 렌더링 꼬임 방지
-        ScaffoldMessenger.of(context).clearSnackBars();
-        ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-                content: Text(_isFavorite ? '즐겨찾기에 추가했습니다' : '즐겨찾기에서 삭제했습니다'),
-                behavior: SnackBarBehavior.floating,
-            ),
-        );
     }
 
     Future<void> _openRatingDialog() async {
@@ -121,18 +114,31 @@ class _MovieDetailScreenState extends State<MovieDetailScreen> {
                                     child: Column(
                                         crossAxisAlignment: CrossAxisAlignment.start,
                                         children: [
-                                            Text(
-                                                movie.title.isEmpty ? '제목 없음' : movie.title,
-                                                style: textTheme.headlineMedium,
-                                            ),
-                                            const SizedBox(height: 8),
-                                            Text(
-                                                [
-                                                    if (year.isNotEmpty) year,
-                                                    if (genreNames.isNotEmpty) genreNames.join('/'),
-                                                    if (runtime != null && runtime > 0) '$runtime분',
-                                                ].join(' · '),
-                                                style: textTheme.bodyMedium,
+                                            Row(
+                                                crossAxisAlignment: CrossAxisAlignment.start,
+                                                children: [
+                                                    Expanded(
+                                                        child: Column(
+                                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                                            children: [
+                                                                Text(
+                                                                    movie.title.isEmpty ? '제목 없음' : movie.title,
+                                                                    style: textTheme.headlineMedium,
+                                                                ),
+                                                                const SizedBox(height: 8),
+                                                                Text(
+                                                                    [
+                                                                        if (year.isNotEmpty) year,
+                                                                        if (genreNames.isNotEmpty) genreNames.join('/'),
+                                                                        if (runtime != null && runtime > 0) '$runtime분',
+                                                                    ].join(' · '),
+                                                                    style: textTheme.bodyMedium,
+                                                                ),
+                                                            ],
+                                                        ),
+                                                    ),
+                                                    const FavoriteButton(),
+                                                ],
                                             ),
                                             const SizedBox(height: 12),
 
@@ -215,58 +221,30 @@ class _MovieDetailScreenState extends State<MovieDetailScreen> {
                             color: AppColors.surface,
                             border: Border(top: BorderSide(color: AppColors.outline)),
                         ),
-                        child: Row(
-                            children: [
-                                Expanded(
-                                    child: OutlinedButton(
-                                        onPressed: _toggleFavorite,
-                                        style: OutlinedButton.styleFrom(
-                                            foregroundColor: AppColors.primary,
-                                            side: const BorderSide(color: AppColors.primary),
-                                            minimumSize: const Size(0, 48),
-                                            shape: RoundedRectangleBorder(
-                                                borderRadius: BorderRadius.circular(24),
-                                            ),
-                                        ),
-                                        child: FittedBox(
-                                            fit: BoxFit.scaleDown,
-                                            child: Row(
-                                                mainAxisSize: MainAxisSize.min,
-                                                children: [
-                                                    Icon(_isFavorite ? Icons.bookmark : Icons.bookmark_border),
-                                                    const SizedBox(width: 6),
-                                                    const Text('즐겨찾기'),
-                                                ],
-                                            ),
-                                        ),
+                        child: SizedBox(
+                            width: double.infinity,
+                            child: ElevatedButton(
+                                onPressed: _openRatingDialog,
+                                style: ElevatedButton.styleFrom(
+                                    backgroundColor: AppColors.primary,
+                                    foregroundColor: Colors.white,
+                                    minimumSize: const Size(0, 48),
+                                    shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(24),
                                     ),
                                 ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                    child: ElevatedButton(
-                                        onPressed: _openRatingDialog,
-                                        style: ElevatedButton.styleFrom(
-                                            backgroundColor: AppColors.primary,
-                                            foregroundColor: Colors.white,
-                                            minimumSize: const Size(0, 48),
-                                            shape: RoundedRectangleBorder(
-                                                borderRadius: BorderRadius.circular(24),
-                                            ),
-                                        ),
-                                        child: FittedBox(
-                                            fit: BoxFit.scaleDown,
-                                            child: Row(
-                                                mainAxisSize: MainAxisSize.min,
-                                                children: const [
-                                                    Icon(Icons.edit),
-                                                    SizedBox(width: 6),
-                                                    Text('평점 남기기'),
-                                                ],
-                                            ),
-                                        ),
+                                child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: const [
+                                            Icon(Icons.edit),
+                                            SizedBox(width: 6),
+                                            Text('평점 남기기'),
+                                        ],
                                     ),
                                 ),
-                            ],
+                            ),
                         ),
                     ),
                 ),

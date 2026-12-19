@@ -9,6 +9,7 @@ import '../widget/error_view.dart';
 import '../widget/loading_view.dart';
 import '../widget/responsive_container.dart';
 import '../widget/rating_dialog.dart';
+import '../widget/poster_placeholder.dart';
 
 class MyRatingsScreen extends StatelessWidget {
     const MyRatingsScreen({super.key});
@@ -168,11 +169,11 @@ class _RatingTile extends StatelessWidget {
                             width: 64,
                             height: 96,
                             child: posterPath == null
-                                ? const _PosterPlaceholder()
+                                ? const PosterPlaceholder()
                                 : Image.network(
                                     '$_imageBase$posterPath',
                                     fit: BoxFit.cover,
-                                    errorBuilder: (context, error, stackTrace) => const _PosterPlaceholder(),
+                                    errorBuilder: (context, error, stackTrace) => const PosterPlaceholder(),
                                 ),
                         ),
                     ),
@@ -226,20 +227,6 @@ class _RatingTile extends StatelessWidget {
                         ],
                     ),
                 ],
-            ),
-        );
-    }
-}
-
-class _PosterPlaceholder extends StatelessWidget {
-    const _PosterPlaceholder();
-
-    @override
-    Widget build(BuildContext context) {
-        return Container(
-            color: AppColors.primaryLight,
-            child: const Center(
-                child: Icon(Icons.movie_outlined, size: 28, color: AppColors.primary),
             ),
         );
     }

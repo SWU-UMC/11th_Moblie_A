@@ -17,15 +17,12 @@ class TmdbMovieService {
     );
   }
 
-  Future<TmdbMoviePageDto> discoverMovies({
-    required int page,
-    int? genreId,
-  }) async {
+  Future<TmdbMoviePageDto> discoverMovies({ required int page, int? genreId }) async {
     final response = await _dio.get(
       '/discover/movie',
       queryParameters: {
-        'language': 'ko-KR',
         'page': page,
+        'language': 'ko-KR',
         'sort_by': 'popularity.desc',
         'include_adult': false,
         'include_video': false,
@@ -49,9 +46,9 @@ class TmdbMovieService {
         .toList();
   }
 
-  Future<TmdbMovieDto> fetchMovieDetail(int id) async {
+  Future<TmdbMovieDto> fetchMovieDetail(int movieId) async {
     final response = await _dio.get(
-        '/movie/$id',
+        '/movie/$movieId',
         queryParameters: {'language': 'ko-KR'},
     );
     return TmdbMovieDto.fromJson(response.data as Map<String, dynamic>);
@@ -66,5 +63,22 @@ class TmdbMovieService {
       }
       rethrow;
     }
+  }
+
+  // Search: 검색어가 비어 있으면 호출하지 않습니다(ViewModel에서 먼저 막습니다).
+  Future<TmdbMoviePageDto> searchMovies({
+    required int page,
+    required String query,
+  }) async {
+    final response = await _dio.get(
+      '/search/movie',
+      queryParameters: {
+        'query': query,
+        'page': page,
+        'language': 'ko-KR',
+        'include_adult': false,
+      },
+    );
+    return TmdbMoviePageDto.fromJson(response.data as Map<String, dynamic>);
   }
 }
