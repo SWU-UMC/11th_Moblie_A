@@ -13,15 +13,25 @@ class ProfileScreen extends StatelessWidget {
     
     @override
     Widget build(BuildContext context) {
+        final auth = context.watch<AuthViewModel>();
+
         return Scaffold(
             appBar: AppBar(
                 title: const Text('내 프로필'),
                 centerTitle: false,
                 actions: [
-                    TextButton(
-                        onPressed: () => context.read<AuthViewModel>().logout(),
-                        child: Text('로그아웃', style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: AppColors.primary)),
+                    IconButton(
+                        tooptip: '앱 정보',
+                        color: AppColors.primary,
+                        icon: const Icon(Icons.info_outline),
+                        onPressed: () => context.push(AboutScreen.routePath),
                     ),
+                    IconButton(
+                        tooltip: '로그아웃',
+                        color: AppColors.primary,
+                        icon: const Icon(Icons.logout),
+                        onPressed: () => context.read<AuthViewModel>().logout(),
+                    )
                 ],
             ),
             body: SafeArea(

@@ -1,6 +1,7 @@
 import 'package:go_router/go_router.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import '../data/services/tmdb_movie_service.dart';
 import '../view_model/movie_home_view_model.dart';
 import '../screen/login_screen.dart';
@@ -42,6 +43,13 @@ String? authRedirect(AuthStatus status, String location) {
     AuthStatus.authenticating => atPublic ? null : '/login',
     AuthStatus.signedIn => (atStart || atPublic) ? '/home' : null,
   };
+}
+
+class AppInfoService {
+  Future<String> getAppVersionLabel() async {
+    final info = await PackageInfo.fromPlatform();
+    return '${info.version} (${info.buildNumber})';
+  }
 }
 
 class AppRouter {
@@ -226,6 +234,14 @@ class AppRouter {
                     );
                   },
                 ),
+                GoRoute(
+                  path: 'about',
+                  parentNavigatorKey: rootNavigatorKey,
+                  builder: (context, state) => ChangeNotifierProvider(
+                    create: (_) => AboutViewModel(AppInfoService())..load(),
+                    child: const AboutScreen(),
+                  ),
+                )
               ],
             ),
           ],
