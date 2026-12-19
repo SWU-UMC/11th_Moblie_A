@@ -5,7 +5,7 @@ import '../data/services/tmdb_movie_service.dart';
 import '../data/services/rating_api_service.dart';
 import '../view_model/movie_detail_view_model.dart';
 import 'movie_detail_screen.dart';
-import '../view_model/learning_member_session.dart';
+import '../view_model/auth_view_model.dart';
 
 class MovieDetailLoader extends StatefulWidget {
     const MovieDetailLoader({super.key, required this.movieId, this.initialMovie});
@@ -42,7 +42,7 @@ class _MovieDetailLoaderState extends State<MovieDetailLoader> {
                 return ChangeNotifierProvider<MovieDetailViewModel>(
                     create: (context) => MovieDetailViewModel(
                         context.read<RatingApiService>(),
-                        context.read<LearningMemberSession>().memberId,
+                        context.read<AuthViewModel>(),
                         snapshot.data!,
                     ),
                     child: const MovieDetailScreen(),

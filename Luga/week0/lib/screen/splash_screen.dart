@@ -1,13 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
-import 'package:go_router/go_router.dart';
+import '../widget/movie_log_button.dart';
 
-class StartScreen extends StatelessWidget {
-  const StartScreen({super.key});
+class SplashScreen extends StatelessWidget {
+  const SplashScreen({super.key, this.message, this.onRetry});
+
+  final String? message;
+  final VoidCallback? onRetry;
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
     return Scaffold(
       body: SafeArea(
@@ -19,12 +21,12 @@ class StartScreen extends StatelessWidget {
               Column(
                 children: [
                   const SizedBox(height: 32),
-                  const Text('FLUTTER 1주차'),
+                  const Text('FLUTTER 8주차'),
                   const SizedBox(height: 64),
                   SvgPicture.asset(
                     'assets/logos/movielog_logo.svg',
-                    width: 72,
-                    height: 72,
+                    width: 84,
+                    height: 84,
                     semanticsLabel: 'Movie Logo',
                   ),
                   const SizedBox(height: 32),
@@ -42,20 +44,21 @@ class StartScreen extends StatelessWidget {
                   ),
                 ],
               ),
-              SizedBox(
-                width: double.infinity,
-                child: ElevatedButton(
-                  onPressed: () {
-                    context.pushReplacement('/signup');
-                  },
-                  style: ElevatedButton.styleFrom(
-                    minimumSize: const Size(0, 48),
-                    backgroundColor: colors.primary,
-                    foregroundColor: colors.onPrimary,
-                  ),
-                  child: const Text('시작하기'),
+              // 기존 ElevatedButton에서 로딩/재시도 상태로 대체
+              if(onRetry == null) const CircularProgressIndicator()
+              else 
+                Column(
+                  children: [
+                    Text(message ?? '로그인 상태를 확인하지 못했어요.'),
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      width: double.infinity,
+                      child: MovieLogButton(
+                        label: '다시 시도', onPressed: onRetry,
+                      ),
+                    ),
+                  ],
                 ),
-              ),
             ],
           ),
         ),

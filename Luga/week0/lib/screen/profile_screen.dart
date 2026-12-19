@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:provider/provider.dart';
 import '../theme/app_colors.dart';
 import '../widget/profile_header.dart';
 import '../widget/genre_section.dart';
 import '../widget/stat_row.dart';
-import '../widget/common_app_bar.dart';
 import '../widget/responsive_container.dart';
+import '../view_model/auth_view_model.dart';
 
 class ProfileScreen extends StatelessWidget {
     const ProfileScreen({super.key});
@@ -13,7 +14,16 @@ class ProfileScreen extends StatelessWidget {
     @override
     Widget build(BuildContext context) {
         return Scaffold(
-            appBar: const CommonAppBar(title: '내 프로필', centerTitle: false),
+            appBar: AppBar(
+                title: const Text('내 프로필'),
+                centerTitle: false,
+                actions: [
+                    TextButton(
+                        onPressed: () => context.read<AuthViewModel>().logout(),
+                        child: Text('로그아웃', style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: AppColors.primary)),
+                    ),
+                ],
+            ),
             body: SafeArea(
                 child: ResponsiveContainer(
                     child: SingleChildScrollView(

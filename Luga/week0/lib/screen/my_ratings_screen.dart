@@ -55,7 +55,7 @@ class _RatingList extends StatelessWidget {
     @override
     Widget build(BuildContext context) {
         final textTheme = Theme.of(context).textTheme;
-        final notice = viewModel.refreshWarning ?? viewModel.message;
+        final notice = viewModel.message;
 
         return ListView(
             padding: const EdgeInsets.all(24),
@@ -100,6 +100,8 @@ class _RatingTile extends StatelessWidget {
             ),
         );
 
+        if (!context.mounted) return;
+
         if (saved == true && context.mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
                 const SnackBar(content: Text('평점을 수정했습니다.')),
@@ -109,6 +111,7 @@ class _RatingTile extends StatelessWidget {
 
     Future<void> _delete(BuildContext context) async {
         final viewModel = context.read<MyRatingsViewModel>();
+        final messenger = ScaffoldMessenger.of(context);
 
         final confirmed = await showDialog<bool>(
             context: context,
@@ -134,8 +137,7 @@ class _RatingTile extends StatelessWidget {
         try{
             await viewModel.deleteRating(entry.rating.ratingId);
         } catch(_) {
-            if (!context.mounted) return;
-            ScaffoldMessenger.of(context).showSnackBar(
+            messenger.showSnackBar(
                 SnackBar(content: Text(viewModel.message ?? '삭제하지 못했습니다.')),
             );
         }

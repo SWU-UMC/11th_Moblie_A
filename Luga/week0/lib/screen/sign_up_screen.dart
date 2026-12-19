@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:dio/dio.dart';
 import 'package:go_router/go_router.dart';
+import 'package:flutter/gestures.dart';
 import '../widget/labeled_text_field.dart';
 import '../widget/movie_log_button.dart';
 import '../widget/terms_checkbox.dart';
@@ -10,7 +11,6 @@ import '../widget/common_app_bar.dart';
 import '../theme/app_colors.dart';
 import '../view_model/sign_up_view_model.dart' hide CheckStatus;
 import '../view_model/submit_status.dart';
-import '../view_model/learning_member_session.dart';
 import '../data/models/create_member_request.dart';
 import '../data/services/sign_up_service.dart';
 
@@ -153,8 +153,10 @@ class _SignUpScreenState extends State<SignUpScreen> {
     if(!mounted) return;
 
     if(viewModel.submitStatus == SubmitStatus.success && viewModel.createdMemberId != null) {
-      context.read<LearningMemberSession>().setMemberId(viewModel.createdMemberId!);
-      context.go('/home');
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('가입이 완료됐어요. 로그인해 주세요.')),
+      );
+      context.go('/login');
       return;
     }
 
@@ -373,6 +375,8 @@ class _SignUpScreenState extends State<SignUpScreen> {
                                       color: AppColors.primary,
                                       fontWeight: FontWeight.bold,
                                     ),
+                                    recognizer: TapGestureRecognizer()
+                                      ..onTap = () => context.go('/login'),
                                   ),
                                 ],
                               ),
