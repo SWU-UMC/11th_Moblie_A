@@ -4,16 +4,13 @@ import 'package:provider/provider.dart';
 import '../data/models/tmdb_movie_dto.dart';
 import '../view_model/movie_detail_view_model.dart';
 import '../widget/common_app_bar.dart';
-import '../widget/error_view.dart';
-import '../widget/loading_view.dart';
 import '../widget/rating_dialog.dart';
 import '../widget/responsive_container.dart';
 import '../theme/app_colors.dart';
+import '../view_model/submit_status.dart';
 
 class MovieDetailScreen extends StatefulWidget {
-    const MovieDetailScreen({super.key, required this.movieId});
-
-    final int movieId;
+    const MovieDetailScreen({super.key});
 
     @override
     State<MovieDetailScreen> createState() => _MovieDetailScreenState();
@@ -38,56 +35,47 @@ class _MovieDetailScreenState extends State<MovieDetailScreen> {
     }
 
     Future<void> _openRatingDialog() async {
-    final result = await showDialog<RatingResult>(
-        context: context,
-        builder: (context) => RatingDialog(movieId: widget.movieId),
-    );
+        final vm = context.read<MovieDetailViewModel>();
 
-    if (result != null && mounted) {
-        // 이후 단계: 평점 저장 시 result.movieId, result.rating을 그대로 사용
-        ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-                content: Text('평점 ${result.rating}점을 남겼습니다 (movieId: ${result.movieId})'),
-                behavior: SnackBarBehavior.floating,
+        if (!vm.canSubmit) {
+            ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                    content: Text('먼저 학습용 회원가입을 완료해 주세요.'),
+                    behavior: SnackBarBehavior.floating,
+                ),
+            );
+            return;
+        }
+
+        vm.clearSubmitState();
+        final saved = await showDialog<bool>(
+            context: context,
+            barrierDismissible: false,
+            builder: (_) => RatingDialog(
+                onSubmit: (score, comment) => 
+                    vm.createRating(score: score, comment:comment),
             ),
         );
-    }
-}
+        if(!mounted) return;
 
-    PreferredSizeWidget _simpleAppBar() {
-        return CommonAppBar(
-            title: '영화 상세',
-            showBackButton: true,
-            fallbackLocation: '/movies',
-        );
+        final message = saved == true
+            ? '평점을 등록했습니다.'
+            : (vm.submitStatus == SubmitStatus.error ? vm.submitMessage : null);
+        if(message != null) {
+            ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                    content: Text(message),
+                    behavior: SnackBarBehavior.floating,
+                ),
+            );
+        }
     }
 
     @override
     Widget build(BuildContext context) {
         final vm = context.watch<MovieDetailViewModel>();
 
-        switch (vm.status) {
-            case MovieDetailLoadStatus.idle:
-            case MovieDetailLoadStatus.loading:
-                return Scaffold(
-                    appBar: _simpleAppBar(),
-                    body: const LoadingView(),
-                );
-            case MovieDetailLoadStatus.notFound:
-                return Scaffold(
-                    appBar: _simpleAppBar(),
-                    body: const Center(child: Text('영화를 찾을 수 없습니다')),
-                );
-            case MovieDetailLoadStatus.error:
-                return Scaffold(
-                    appBar: _simpleAppBar(),
-                    body: ErrorView(
-                        onRetry: () => context.read<MovieDetailViewModel>().load(),
-                    ),
-                );
-            case MovieDetailLoadStatus.success:
-                return _buildContent(context, vm.movie!);
-        }
+        return _buildContent(context, vm.movie);
     }
 
     Widget _buildContent(BuildContext context, TmdbMovieDto movie) {

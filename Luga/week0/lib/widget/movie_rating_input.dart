@@ -7,27 +7,28 @@ class MovieRatingInput extends StatelessWidget {
     super.key,
     required this.rating,
     required this.onChanged,
+    this.enabled = true,
   });
 
   final double rating;
   final ValueChanged<double> onChanged;
+  final bool enabled;
 
   @override
   Widget build(BuildContext context) {
-    return RatingBar.builder(
+    return RatingBar(
       initialRating: rating,
-      minRating: 0.5,
-      direction: Axis.horizontal,
-      allowHalfRating: true,
+      minRating: 1,
+      allowHalfRating: false,
+      ignoreGestures: !enabled,
       itemCount: 5,
-      itemSize: 36,
-      itemPadding: const EdgeInsets.symmetric(horizontal: 4.0),
-      itemBuilder: (context, index) {
-        return const Icon(
-          Icons.star,
-          color: AppColors.primary,
-        );
-      },
+      itemSize: 40,
+      glow: false,
+      ratingWidget: RatingWidget(
+        full: const Icon(Icons.star, color: AppColors.primary),
+        half: const Icon(Icons.star_half, color: AppColors.primary),
+        empty: const Icon(Icons.star_border, color: AppColors.primary),
+      ),
       onRatingUpdate: onChanged,
     );
   }
